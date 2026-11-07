@@ -144,8 +144,8 @@ They are complementary, not alternatives.
 
 This is a slightly revised version of the path in the issue comment:
 
-0. **Spec + fixtures + `doctor`.** Define the result schema, the job JSON
-   protocol and the backend interface. Fixture packages for pass/fail/hang/OOM/
+0. **Spec + fixtures + `doctor`.** Define the result schema, the job protocol
+   and the backend interface. Fixture packages for pass/fail/hang/OOM/
    DLL-missing/build-script/path-length/crash.
 1. **Readable CLI.** `doctor`, `plan`, `run`, `collect`; `summary.md`, log
    tails, stable exit codes, bounded defaults, no interactive prompts. It can
