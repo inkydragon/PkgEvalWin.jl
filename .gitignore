@@ -10,6 +10,9 @@ deps/deps.jl
 .deps/
 .julia-depot/
 .test-depot/
+.test-root/
+.tmp-test*/
+/tmp/
 
 # PkgEvalWin runs and scratch
 .pkgevalwin/

@@ -1,0 +1,29 @@
+module PkgEvalWin
+
+using Dates
+using JSON3
+using Pkg
+using Random
+using SHA
+using TOML
+using UUIDs
+
+include("configuration.jl")
+include("packages.jl")
+include("julia.jl")
+include("process.jl")
+include("classifier.jl")
+include("job.jl")
+include("plan.jl")
+include("summary.jl")
+include("evaluate.jl")
+include("doctor.jl")
+include("cli.jl")
+
+export WinConfiguration, Package, Plan, Result, RunReport,
+       effective_memory_limit, effective_jobs, validate_config,
+       parse_package_spec, packages_from_file, package_from_path,
+       plan_packages, print_plan, evaluate, evaluate_job,
+       doctor, main
+
+end # module

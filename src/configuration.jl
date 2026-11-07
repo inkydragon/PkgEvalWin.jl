@@ -1,0 +1,111 @@
+"""
+    WinConfiguration(; kwargs...)
+
+Settings for a PkgEvalWin run.  The package list is *not* part of the
+configuration; it is passed explicitly to `plan`/`evaluate`.
+"""
+Base.@kwdef struct WinConfiguration
+    name::String = "unnamed"
+
+    # Julia source: "current", a local installation directory/executable,
+    # a version string (resolved through juliaup), or a future remote spec.
+    julia::String = "current"
+    julia_args::Vector{String} = String[]
+    arch::String = string(Sys.ARCH)
+
+    # Registry is only used for UUID/version resolution; PkgEvalWin never
+    # enumerates the whole registry in v1.
+    registry::String = "master"
+
+    # v1 only implements the local backend.  JobObject is the next milestone.
+    backend::Symbol = :local
+
+    # Filesystem and cache
+    root::String = joinpath(homedir(), ".pkgevalwin")
+    cache_mode::Symbol = :fresh
+
+    # Environment and resources
+    env::Vector{String} = String[]
+    jobs::Int = 0                  # 0 = auto
+    threads::Int = 1
+
+    # Goals and limits
+    goal::Symbol = :test
+    precompile::Bool = true
+    log_limit::Int64 = 2^20        # 1 MiB
+    time_limit::Float64 = 30 * 60
+    memory_limit::Int64 = 0        # 0 = auto: min(8 GiB, 50% RAM)
+    process_limit::Int = 256
+    inactivity_limit::Float64 = 300
+    keep_workdir::Bool = false
+end
+
+const GIB = Int64(2)^30
+const MIB = Int64(2)^20
+
+"""
+    effective_memory_limit(config) -> Int64
+
+Resolve the automatic memory limit.  The default is deliberately
+conservative for developer machines: at most 8 GiB and at most half of the
+physical memory.
+"""
+function effective_memory_limit(config::WinConfiguration)
+    config.memory_limit > 0 && return config.memory_limit
+    total = Int64(Sys.total_memory())
+    return max(Int64(1) * GIB, min(Int64(8) * GIB, total ÷ 2))
+end
+
+"""
+    effective_jobs(config) -> Int
+
+Resolve the automatic job count.  At most four, and at most one job per
+4 GiB of physical memory so a laptop does not swap itself to death.
+"""
+function effective_jobs(config::WinConfiguration)
+    config.jobs > 0 && return config.jobs
+    by_cpu = max(1, Sys.CPU_THREADS)
+    by_mem = max(1, Int(Int64(Sys.total_memory()) ÷ (4 * GIB)))
+    return min(4, by_cpu, by_mem)
+end
+
+function validate_config(config::WinConfiguration)
+    isempty(config.julia) && throw(ArgumentError("julia must not be empty"))
+    config.goal in (:test, :load) ||
+        throw(ArgumentError("unsupported goal $(config.goal); expected :test or :load"))
+    config.backend in (:local,) ||
+        throw(ArgumentError("backend $(config.backend) is not implemented yet; v1 supports :local"))
+    config.cache_mode in (:fresh,) ||
+        throw(ArgumentError("cache_mode $(config.cache_mode) is not implemented yet; v1 supports :fresh"))
+    config.arch == string(Sys.ARCH) ||
+        throw(ArgumentError("target architecture $(config.arch) is not supported on $(Sys.MACHINE)"))
+    config.time_limit > 0 || throw(ArgumentError("time_limit must be positive"))
+    config.log_limit > 0 || throw(ArgumentError("log_limit must be positive"))
+    config.memory_limit >= 0 || throw(ArgumentError("memory_limit must be non-negative"))
+    config.process_limit > 0 || throw(ArgumentError("process_limit must be positive"))
+    config.threads >= 1 || throw(ArgumentError("threads must be at least 1"))
+    config.jobs >= 0 || throw(ArgumentError("jobs must be non-negative"))
+    isempty(config.root) && throw(ArgumentError("root must not be empty"))
+    occursin('\0', config.root) && throw(ArgumentError("root must not contain NUL"))
+    length(abspath(config.root)) > 220 &&
+        @warn "root path is long; Windows packages may hit MAX_PATH" root=config.root
+    return config
+end
+
+function Base.show(io::IO, config::WinConfiguration)
+    print(io, "WinConfiguration(", repr(config.name), ", julia=", repr(config.julia),
+          ", backend=", repr(config.backend), ", root=", repr(config.root), ")")
+end
+
+function Base.show(io::IO, ::MIME"text/plain", config::WinConfiguration)
+    println(io, "PkgEvalWin configuration '", config.name, "' (")
+    println(io, "  julia:       ", config.julia)
+    println(io, "  backend:     ", config.backend)
+    println(io, "  root:        ", config.root)
+    println(io, "  goal:        ", config.goal)
+    println(io, "  jobs:        ", effective_jobs(config), " (configured: ", config.jobs, ")")
+    println(io, "  memory:      ", Base.format_bytes(effective_memory_limit(config)),
+            " (configured: ", config.memory_limit == 0 ? "auto" : Base.format_bytes(config.memory_limit), ")")
+    println(io, "  time limit:  ", config.time_limit, "s")
+    print(io, ")")
+end

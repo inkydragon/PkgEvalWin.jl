@@ -1,0 +1,99 @@
+struct Check
+    name::String
+    ok::Bool
+    level::String
+    detail::String
+end
+
+function check_dict(check::Check)
+    return Dict{String,Any}("name" => check.name, "ok" => check.ok,
+                            "level" => check.level, "detail" => check.detail)
+end
+
+function can_write_dir(dir::AbstractString)
+    try
+        mkpath(dir)
+        probe = joinpath(dir, ".pkgevalwin-write-test-" * randstring(6))
+        open(probe, "w") do io
+            print(io, "ok")
+        end
+        rm(probe; force=true)
+        return true
+    catch
+        return false
+    end
+end
+
+"""
+    doctor(config; json=false) -> Vector{Check}
+
+Fast, side-effect-light preflight for a developer machine.  Only checks that
+block a run are errors; Docker and admin-only capabilities are intentionally
+not required.
+"""
+function doctor(config::WinConfiguration; json::Bool=false)
+    checks = Check[]
+
+    push!(checks, Check("os", true, "info",
+        string(Sys.MACHINE, " / ", Sys.KERNEL, " / Windows=", Sys.iswindows())))
+    push!(checks, Check("julia_request", true, "info", config.julia))
+
+    julia = try
+        resolve_julia(config)
+    catch err
+        push!(checks, Check("julia", false, "error", sprint(showerror, err)))
+        nothing
+    end
+    if julia !== nothing
+        push!(checks, Check("julia", true, "info",
+            string(julia.version, " (", julia.commit, ") at ", julia.path)))
+    end
+
+    root = abspath(expanduser(config.root))
+    if can_write_dir(root)
+        push!(checks, Check("root", true, "info", root))
+    else
+        push!(checks, Check("root", false, "error", "not writable: $root"))
+    end
+
+    root_length = length(root)
+    if root_length > 150
+        push!(checks, Check("path_length", false, "warn",
+            "root is $root_length chars; deep packages may hit MAX_PATH; consider --root C:\\pe"))
+    else
+        push!(checks, Check("path_length", true, "info", "root is $root_length chars"))
+    end
+
+    total = Int64(Sys.total_memory())
+    push!(checks, Check("resources", true, "info",
+        string(Sys.CPU_THREADS, " CPUs, ", Base.format_bytes(total), " RAM; ",
+               "jobs=", effective_jobs(config), ", memory=",
+               Base.format_bytes(effective_memory_limit(config)))))
+
+    inherited = sort([key for key in keys(ENV) if startswith(key, "JULIA_") &&
+                      key != "JULIA_PKG_SERVER"])
+    if isempty(inherited)
+        push!(checks, Check("julia_env", true, "info", "no inherited JULIA_* variables"))
+    else
+        push!(checks, Check("julia_env", false, "warn",
+            "will be cleared for jobs: " * join(inherited, ", ")))
+    end
+
+    push!(checks, Check("backend", config.backend == :local, config.backend == :local ? "info" : "error",
+        config.backend == :local ?
+        "local backend: no OS-level memory/process limits yet (Job Object is M2)" :
+        "unsupported backend $(config.backend)"))
+
+    if json
+        payload = Dict{String,Any}("ok" => !any(c -> !c.ok && c.level == "error", checks),
+                                   "checks" => check_dict.(checks),
+                                   "suggestions" => String[])
+        println(JSON3.write(payload))
+    else
+        for check in checks
+            marker = check.ok ? "ok  " : (check.level == "error" ? "FAIL" : "warn")
+            println(marker, "  ", rpad(check.name, 14), check.detail)
+        end
+    end
+    return checks
+end

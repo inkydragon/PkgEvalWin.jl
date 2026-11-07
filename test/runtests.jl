@@ -1,0 +1,85 @@
+using PkgEvalWin
+using Test
+
+const FIXTURES = joinpath(@__DIR__, "fixtures")
+
+@testset "package specs" begin
+    pkg = parse_package_spec("Example@0.5.5")
+    @test pkg.name == "Example"
+    @test pkg.version == v"0.5.5"
+
+    pkg = parse_package_spec("Foo rev=main url=https://github.com/o/Foo.jl")
+    @test pkg.rev == "main"
+    @test pkg.url == "https://github.com/o/Foo.jl"
+
+    pkg = parse_package_spec("MyPkg path=\"C:\\work\\My Pkg\"")
+    @test pkg.path == "C:\\work\\My Pkg"
+
+    @test_throws ArgumentError parse_package_spec("")
+    @test_throws ArgumentError parse_package_spec("Foo unknown=1")
+
+    path = joinpath(FIXTURES, "HelloPkg")
+    pkg = package_from_path(path)
+    @test pkg.name == "HelloPkg"
+    @test pkg.version == v"0.1.0"
+end
+
+@testset "configuration" begin
+    config = WinConfiguration()
+    @test config.julia == "current"
+    @test config.goal == :test
+    @test effective_jobs(config) >= 1
+    @test effective_memory_limit(config) > 0
+    @test_throws ArgumentError validate_config(WinConfiguration(; goal=:bogus))
+    @test_throws ArgumentError validate_config(WinConfiguration(; backend=:jobobject))
+end
+
+@testset "classifier" begin
+    @test isequal(PkgEvalWin.classify(; exitcode=UInt32(0), log="ok"), (:test, missing, Symbol[]))
+    @test isequal(PkgEvalWin.classify(; exitcode=UInt32(0xC0000005), log=""), (:crash, :segfault, Symbol[]))
+    @test isequal(PkgEvalWin.classify(; exitcode=UInt32(1), log="Failed to precompile Foo"),
+                   (:fail, :precompile, Symbol[]))
+    status, reason, _ = PkgEvalWin.classify(; exitcode=UInt32(1),
+                                            log="Test Failed\nSome tests did not pass (0 errored)")
+    @test status == :fail
+    @test reason in (:test_failures,)
+    @test isequal(PkgEvalWin.classify(; exitcode=UInt32(1), log="", timed_out=true),
+                   (:kill, :time_limit, Symbol[]))
+    @test isequal(PkgEvalWin.classify(; exitcode=UInt32(1), log="", installed=false),
+                   (:skip, :uninstallable, Symbol[]))
+end
+
+@testset "log tail" begin
+    log = join(["line $i" for i in 1:100], "\n")
+    tail = PkgEvalWin.log_tail(log; lines=3)
+    @test occursin("line 98", tail)
+    @test occursin("line 100", tail)
+    @test !occursin("line 97", tail)
+end
+
+@testset "fixture evaluation" begin
+    mktempdir() do root
+        config = WinConfiguration(; julia="current", root, time_limit=120, jobs=1)
+
+        hello = package_from_path(joinpath(FIXTURES, "HelloPkg"))
+        report = evaluate(config, [hello]; jobs=1)
+        @test length(report.results) == 1
+        @test report.results[1].status == :test
+        @test report.results[1].version == v"0.1.0"
+        @test isfile(report.summary_path)
+        @test isfile(joinpath(report.run_dir, "run.json"))
+        @test isfile(joinpath(report.run_dir, "plan.json"))
+        result = report.results[1]
+        @test result.log_path !== missing
+        @test isfile(joinpath(report.run_dir, "logs", result.log_path))
+
+        fail = package_from_path(joinpath(FIXTURES, "FailPkg"))
+        report = evaluate(config, [fail]; jobs=1)
+        @test report.results[1].status == :fail
+        @test report.results[1].reason == :test_failures
+
+        no_tests = package_from_path(joinpath(FIXTURES, "NoTestsPkg"))
+        report = evaluate(config, [no_tests]; jobs=1)
+        @test report.results[1].status == :load
+    end
+end

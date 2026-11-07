@@ -1,7 +1,7 @@
 # PkgEvalWin.jl 实现计划
 
 > 依据：[`DESIGN.md`](DESIGN.md) v0.2（开发机、手动包列表、summary 优先、污染控制 + 可复现性）。
-> 状态：M1 实施中。本文件是执行清单，设计背景以 DESIGN.md 为准。
+> 状态：M1 已实现并通过本地测试（2026-11-07）；M2 待开始。本文件是执行清单，设计背景以 DESIGN.md 为准。
 
 ## 0. 原则
 
@@ -17,39 +17,55 @@
 
 - [x] `git init`、`.gitignore`（`.deps/`、测试 depot、运行目录、Manifest）
 - [x] `Project.toml`：stdlib + JSON3，Julia 1.10+
-- [ ] `src/PkgEvalWin.jl` 模块入口
-- [ ] `src/configuration.jl`：`WinConfiguration`、effective limits、校验
-- [ ] `src/packages.jl`：`Package`、`name[@version]`/`key=value` 解析
-- [ ] `src/julia.jl`：current / 本地路径 / juliaup 版本定位
-- [ ] `src/runner.jl`：job 生命周期、目录、env、进程、日志
-- [ ] `src/classifier.jl`：exit code + 日志 → status/reason/tags
-- [ ] `src/summary.jl`：`summary.md` + 控制台表格
-- [ ] `src/plan.jl`：解析包列表、写 `plan.json`
-- [ ] `src/cli.jl` + `bin/pkgeval-win.jl`：doctor/plan/run/collect
-- [ ] `runner/main.jl`：沙箱内安装/预编译/测试协议
+- [x] `src/PkgEvalWin.jl` 模块入口
+- [x] `src/configuration.jl`：`WinConfiguration`、effective limits、校验
+- [x] `src/packages.jl`：`Package`、`name[@version]`/`key=value` 解析
+- [x] `src/julia.jl`：current / 本地路径 / juliaup 版本定位
+- [x] `src/job.jl` / `src/process.jl`：job 生命周期、目录、env、进程、日志
+- [x] `src/evaluate.jl`：批量入口（M1 顺序执行）
+- [x] `src/classifier.jl`：exit code + 日志 → status/reason/tags
+- [x] `src/summary.jl`：`summary.md` + 控制台表格
+- [x] `src/plan.jl`：解析包列表、写 `plan.json`
+- [x] `src/doctor.jl` / `src/cli.jl` + `bin/pkgeval-win.jl`：doctor/plan/run/collect
+- [x] `runner/main.jl`：沙箱内安装/预编译/测试协议
 
 ### 1.2 运行与结果
 
-- [ ] 每次运行创建 `runs/<id>/`（runs 可配置到 root）
-- [ ] 每作业创建 `jobs/<id>/`：depot/home/tmp/work/output/logs
-- [ ] 作业环境隔离：`JULIA_DEPOT_PATH`、`HOME`/`USERPROFILE`、`TMP`、清理 `JULIA_PROJECT`/`JULIA_LOAD_PATH`
-- [ ] 子进程超时/日志上限（M1 用本地进程 + 轮询；Windows Job Object 在 M2）
-- [ ] 失败分类：install/precompile/test/crash/timeout
-- [ ] `result.json`（内部契约）+ `summary.md` + `logs/<pkg>.log`
-- [ ] 退出码：0 全通过、1 有失败、2 基础设施、3 参数/plan
+- [x] 每次运行创建 `runs/<id>/`（runs 可配置到 root）
+- [x] 每作业创建 `jobs/<id>/`：depot/home/tmp/work/output/logs
+- [x] 作业环境隔离：`JULIA_DEPOT_PATH`、`HOME`/`USERPROFILE`、`TMP`、清理 `JULIA_PROJECT`/`JULIA_LOAD_PATH`
+- [x] 子进程超时/日志上限（M1 用本地进程 + 轮询；Windows Job Object 在 M2）
+- [x] 失败分类：install/precompile/test/crash/timeout
+- [x] `result.json`（内部契约）+ `summary.md` + `logs/<pkg>.log`
+- [x] 退出码：0 全通过、1 有失败、2 基础设施、3 参数/plan
 
-### 1.3 验收
+### 1.3 验收（已完成）
 
 ```sh
-# 单元测试
+# 单元 + fixture 集成测试：36 passed
 JULIA_DEPOT_PATH=$PWD/.deps/depot julia --project -e 'using Pkg; Pkg.test()'
 
 # 本地 fixture 包（不依赖 registry）
-julia --project bin/pkgeval-win.jl run --path test/fixtures/HelloPkg --julia current
+JULIA_DEPOT_PATH=$PWD/.deps/depot julia --project bin/pkgeval-win.jl \
+  run --path test/fixtures/HelloPkg --julia current --root "$PWD/.test-root"
+# -> PASS, ~5s
 
-# summary 可读；失败 fixture 分类正确
-julia --project bin/pkgeval-win.jl run --path test/fixtures/FailPkg --julia current
+JULIA_DEPOT_PATH=$PWD/.deps/depot julia --project bin/pkgeval-win.jl \
+  run --path test/fixtures/FailPkg --julia current --root "$PWD/.test-root"
+# -> FAIL / test_failures, ~11s
+
+JULIA_DEPOT_PATH=$PWD/.deps/depot julia --project bin/pkgeval-win.jl \
+  run --package Example@0.5.5 --julia current --root "$PWD/.test-root"
+# -> PASS, ~19s
 ```
+
+### 1.4 M1 已知限制
+
+- `:local` 后端只做超时/日志 kill，不限制内存/进程树；Windows Job Object 是 M2。
+- `plan` 不解析 registry 最新版本；`version` 在 run 后从 `Pkg.dependencies()` 读回，`plan.json` 的 `resolved` 为 false（显式版本/本地路径除外）。
+- 默认每作业全新 depot；首次运行需要下载 registry，之后从 `root/cache/depot` 复用。
+- 不含 TestEnv；`Pkg.test` 的预编译时间计入测试时长。
+- `--json` 对 `run` 尚未导出额外格式（`run.json` 始终写）。
 
 ## 2. M2：Job Object + 批量（下一步）
 

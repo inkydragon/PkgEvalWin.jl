@@ -1,0 +1,233 @@
+function usage(io::IO=stdout)
+    println(io, """
+PkgEvalWin — evaluate explicitly requested Julia packages on Windows.
+
+Usage:
+  pkgeval-win doctor  [--julia SPEC] [--root DIR] [--json]
+  pkgeval-win plan    --julia SPEC (--package NAME[@VER] | --packages-file FILE | --path DIR)
+  pkgeval-win run     (--package NAME[@VER] | --packages-file FILE | --path DIR | --plan PLAN)
+                      [--julia SPEC] [--root DIR] [--jobs N] [--time-limit 30m]
+                      [--memory 8GiB] [--goal test|load] [--keep] [--json]
+  pkgeval-win collect --run DIR [--only failed]
+
+Options:
+  --package NAME[@VERSION]   repeatable; also accepts rev=/url= key=value
+  --packages-file FILE       one package spec per line
+  --path DIR                 local package checkout (Pkg.develop)
+  --julia SPEC               current (default), local path, or juliaup version
+  --root DIR                 state directory (default ~/.pkgevalwin)
+  --jobs N                   planned concurrency (sequential in M1)
+  --time-limit 30m           per-package wall clock
+  --memory 8GiB              per-package memory budget (recorded; enforced in M2)
+  --goal test|load           default test; load skips Pkg.test
+  --json                     machine-readable doctor/plan output
+  --keep                     keep job directories for debugging
+""")
+end
+
+const VALUE_OPTIONS = Set(["julia", "package", "packages-file", "path", "rev", "url",
+                           "root", "jobs", "time-limit", "memory", "goal", "threads",
+                           "name", "plan", "run", "only", "out"])
+const FLAG_OPTIONS = Set(["json", "keep", "help", "skip-known-bad"])
+
+function parse_cli(args::Vector{String})
+    opts = Dict{String,Vector{String}}()
+    flags = Set{String}()
+    i = 1
+    while i <= length(args)
+        arg = args[i]
+        if arg == "-h" || arg == "--help"
+            push!(flags, "help")
+        elseif startswith(arg, "--")
+            key = String(arg[3:end])
+            if key in FLAG_OPTIONS
+                push!(flags, key)
+            elseif key in VALUE_OPTIONS
+                i == length(args) && throw(ArgumentError("missing value for --$key"))
+                i += 1
+                push!(get!(opts, key, String[]), args[i])
+            else
+                throw(ArgumentError("unknown option --$key"))
+            end
+        else
+            throw(ArgumentError("unexpected argument $(repr(arg))"))
+        end
+        i += 1
+    end
+    return opts, flags
+end
+
+function opt(opts, key::AbstractString, default=nothing)
+    values = get(opts, key, nothing)
+    values === nothing && return default
+    return last(values)
+end
+
+function parse_bytes(text::AbstractString)
+    m = match(r"^([0-9]+(?:\.[0-9]+)?)\s*(B|KiB|MiB|GiB|TiB)?$"i, strip(text))
+    m === nothing && throw(ArgumentError("invalid byte size $(repr(text)); use e.g. 8GiB"))
+    value = parse(Float64, m.captures[1])
+    unit = lowercase(something(m.captures[2], "B"))
+    factor = unit == "b" ? 1.0 :
+             unit == "kib" ? 2.0^10 :
+             unit == "mib" ? 2.0^20 :
+             unit == "gib" ? 2.0^30 :
+             unit == "tib" ? 2.0^40 : 1.0
+    return Int64(round(value * factor))
+end
+
+function parse_seconds(text::AbstractString)
+    m = match(r"^([0-9]+(?:\.[0-9]+)?)\s*(s|m|h)?$"i, strip(text))
+    m === nothing && throw(ArgumentError("invalid duration $(repr(text)); use e.g. 30m"))
+    value = parse(Float64, m.captures[1])
+    unit = lowercase(something(m.captures[2], "s"))
+    factor = unit == "s" ? 1.0 : unit == "m" ? 60.0 : unit == "h" ? 3600.0 : 1.0
+    return value * factor
+end
+
+function config_from_opts(opts, flags)
+    return WinConfiguration(;
+        name=something(opt(opts, "name", nothing), "run"),
+        julia=something(opt(opts, "julia", nothing), "current"),
+        root=something(opt(opts, "root", nothing), joinpath(homedir(), ".pkgevalwin")),
+        jobs=something(tryparse(Int, something(opt(opts, "jobs", nothing), "0")), 0),
+        threads=something(tryparse(Int, something(opt(opts, "threads", nothing), "1")), 1),
+        time_limit=parse_seconds(something(opt(opts, "time-limit", nothing), "30m")),
+        memory_limit=opt(opts, "memory", nothing) === nothing ? 0 :
+                     parse_bytes(opt(opts, "memory")),
+        goal=Symbol(something(opt(opts, "goal", nothing), "test")),
+        keep_workdir=("keep" in flags),
+    )
+end
+
+function build_packages(opts)
+    packages = Package[]
+    if haskey(opts, "packages-file")
+        append!(packages, packages_from_file(last(opts["packages-file"])))
+    end
+    global_rev = opt(opts, "rev", nothing)
+    global_url = opt(opts, "url", nothing)
+    for text in get(opts, "package", String[])
+        pkg = parse_package_spec(text)
+        if global_rev !== nothing && pkg.rev === nothing
+            pkg = Package(; name=pkg.name, uuid=pkg.uuid, version=pkg.version,
+                          url=pkg.url, rev=global_rev, path=pkg.path)
+        end
+        if global_url !== nothing && pkg.url === nothing
+            pkg = Package(; name=pkg.name, uuid=pkg.uuid, version=pkg.version,
+                          url=global_url, rev=pkg.rev, path=pkg.path)
+        end
+        push!(packages, pkg)
+    end
+    for text in get(opts, "path", String[])
+        push!(packages, package_from_path(text))
+    end
+    if haskey(opts, "plan")
+        append!(packages, packages_from_plan(last(opts["plan"])))
+    end
+    isempty(packages) && throw(ArgumentError("no packages requested; use --package/--packages-file/--path/--plan"))
+    seen = Set{String}()
+    for pkg in packages
+        pkg.name in seen && throw(ArgumentError("duplicate package $(pkg.name) in request"))
+        push!(seen, pkg.name)
+    end
+    return packages
+end
+
+function packages_from_plan(path::AbstractString)
+    isfile(path) || throw(ArgumentError("plan not found: $path"))
+    data = JSON3.read(read(path, String))
+    packages = Package[]
+    for entry in data["packages"]
+        name = String(entry["name"])
+        uuid = haskey(entry, "uuid") ? UUID(String(entry["uuid"])) : nothing
+        version = haskey(entry, "version") ? VersionNumber(String(entry["version"])) : nothing
+        url = haskey(entry, "url") ? String(entry["url"]) : nothing
+        rev = haskey(entry, "rev") ? String(entry["rev"]) : nothing
+        pkgpath = haskey(entry, "path") ? String(entry["path"]) : nothing
+        push!(packages, Package(; name, uuid, version, url, rev, path=pkgpath))
+    end
+    return packages
+end
+
+function latest_run(root::AbstractString)
+    runs = joinpath(abspath(root), "runs")
+    isdir(runs) || throw(ArgumentError("no runs under $runs"))
+    entries = filter(isdir, readdir(runs; join=true))
+    isempty(entries) && throw(ArgumentError("no runs under $runs"))
+    sort!(entries; by=mtime)
+    return last(entries)
+end
+
+function cmd_doctor(opts, flags)
+    config = config_from_opts(opts, flags)
+    checks = doctor(config; json=("json" in flags))
+    any(check -> !check.ok && check.level == "error", checks) && return 2
+    return 0
+end
+
+function cmd_plan(opts, flags)
+    config = config_from_opts(opts, flags)
+    packages = build_packages(opts)
+    plan_path = joinpath(abspath(config.root), "plans", "plan-" * new_run_id() * ".json")
+    mkpath(dirname(plan_path))
+    plan = plan_packages(config, packages; plan_path)
+    if "json" in flags
+        println(JSON3.write(plan_dict(plan)))
+    else
+        print_plan(stdout, plan)
+    end
+    return 0
+end
+
+function cmd_run(opts, flags)
+    config = config_from_opts(opts, flags)
+    packages = build_packages(opts)
+    report = evaluate(config, packages)
+    if "json" in flags
+        print(read(joinpath(report.run_dir, "run.json"), String))
+    else
+        print_console_summary(report)
+    end
+    return report_exitcode(report)
+end
+
+function cmd_collect(opts, flags)
+    config = config_from_opts(opts, flags)
+    run_dir = opt(opts, "run", nothing)
+    run_dir === nothing && (run_dir = latest_run(config.root))
+    run_json = joinpath(run_dir, "run.json")
+    isfile(run_json) || throw(ArgumentError("run.json not found in $run_dir"))
+    data = JSON3.read(read(run_json, String))
+    only_failed = opt(opts, "only", nothing) == "failed"
+    for result in data["results"]
+        status = String(result["status"])
+        only_failed && status in ("test", "load") && continue
+        println(result["package"], "  ", uppercase(status),
+                haskey(result, "reason") && result["reason"] !== nothing ? "  " * String(result["reason"]) : "")
+        log = haskey(result, "log_path") && result["log_path"] !== nothing ?
+              joinpath(run_dir, "logs", String(result["log_path"])) : nothing
+        if log !== nothing && isfile(log)
+            println(log_tail(read(log, String); lines=20))
+        end
+        println()
+    end
+    return 0
+end
+
+function main(args::Vector{String}=ARGS)
+    isempty(args) && (usage(stderr); return 3)
+    command = args[1]
+    try
+        opts, flags = parse_cli(args[2:end])
+        ("help" in flags) && (usage(); return 0)
+        command == "doctor" && return cmd_doctor(opts, flags)
+        command == "plan" && return cmd_plan(opts, flags)
+        command == "run" && return cmd_run(opts, flags)
+        command == "collect" && return cmd_collect(opts, flags)
+        throw(ArgumentError("unknown command $(repr(command))"))
+    catch err
+        println(stderr, "pkgeval-win: ", sprint(showerror, err))
+        return 3
+    end
+end

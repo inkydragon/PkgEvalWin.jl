@@ -398,12 +398,12 @@ Package + Config
 
 ### D6：结构化 runner 协议，而不是 `repr(Configuration)`
 
-**决定**：控制器写 `job.json`，runner 读 JSON；输出 `result.json` + 分阶段文件。
+**决定**：控制器写 `job.toml`，runner 用 stdlib `TOML` 读取；`plan.json`/`result.json` 由控制器用 JSON3 写。
 
 **理由**：
 
 - PkgEval 用 `repr(Configuration)` 传参，要求沙箱内有同版本的 `PkgEvalCore`；Windows runner 不应依赖被测包外的任何包。
-- JSON 可版本化、可被 agent/其他语言消费、可在容器内外复用。
+- job 文件用 TOML，因为它是 Julia stdlib，runner 不需要 JSON3 或任何额外包；外部的 plan/result 仍用 JSON，方便工具链消费。
 - 避免 `Meta.parse`/`eval` 的安全与兼容问题。
 
 **后果**：runner 需要自己的小逻辑；与 PkgEval 的脚本不能直接共用，但可以逐段移植。
@@ -619,7 +619,7 @@ Quoted path="C:\work\My Pkg"
 │     └─ trash\                         # 待删除（文件锁释放后）
 └─ jobs\
    └─ <id>\
-      ├─ job.json
+      ├─ job.toml
       ├─ logs\stdout.log / stderr.log
       ├─ output\                        # runner 写结构化结果
       ├─ work\                          # 测试临时目录
@@ -874,7 +874,7 @@ docker run --name pe-<id> --label pkgeval.job=<id> --isolation=process
   -e JULIA_DEPOT_PATH=C:\pe\depot;C:\pe\shared
   -e PKGEVAL_OUTPUT=C:\work\output
   --network <default|none>
-  <image> C:\julia\bin\julia.exe C:\work\runner.jl C:\work\job.json
+  <image> C:\julia\bin\julia.exe C:\work\runner.jl C:\work\job.toml
 ```
 
 - **固定容器内路径**（`C:\pe\depot`）让 pkgimage 缓存跨作业可复用。
@@ -918,32 +918,26 @@ docker run --name pe-<id> --label pkgeval.job=<id> --isolation=process
 
 ### 6.8 沙箱内 runner 协议
 
-#### 6.8.1 `job.json`
+#### 6.8.1 `job.toml`
 
-```json
-{
-  "schema": "pkgeval-win-job/1",
-  "id": "20261106-191500-abc123",
-  "goal": "test",
-  "package": {
-    "name": "Example",
-    "uuid": "7876af07-990d-54b4-ab0e-23690620f79a",
-    "version": "0.5.5",
-    "url": null,
-    "rev": null
-  },
-  "julia_args": ["--check-bounds=yes", "--pkgimages=existing"],
-  "precompile": true,
-  "output_dir": "C:\\pe\\jobs\\20261106-191500-abc123\\output",
-  "work_dir": "C:\\pe\\jobs\\20261106-191500-abc123\\work",
-  "depot_path": ["C:\\pe\\jobs\\20261106-191500-abc123\\depot", "C:\\pe\\shared\\depot"],
-  "env": {
-    "JULIA_PKG_PRECOMPILE_AUTO": "0",
-    "CI": "true",
-    "PKGEVAL": "true"
-  }
-}
+```toml
+schema = "pkgeval-win-job/1"
+id = "20261106-191500-abc123"
+goal = "test"
+precompile = true
+julia_args = ["--check-bounds=yes"]
+
+# Windows paths use literal TOML strings to avoid backslash escaping.
+output_dir = 'C:\pe\jobs\20261106-191500-abc123\output'
+work_dir   = 'C:\pe\jobs\20261106-191500-abc123\work'
+
+[package]
+name = "Example"
+uuid = "7876af07-990d-54b4-ab0e-23690620f79a"
+version = "0.5.5"
 ```
+
+TOML 是 Julia stdlib，runner 因此在最小 Julia 安装和未来容器里都不需要额外依赖；`plan.json`/`result.json` 只在控制器侧用 JSON3。
 
 #### 6.8.2 输出
 
@@ -954,24 +948,31 @@ docker run --name pe-<id> --label pkgeval.job=<id> --isolation=process
 | `installed` | `true/false` |
 | `goal` | 实际目标 `:test` / `:load`（无测试时降级） |
 | `version` | 安装到的版本（缺失则 missing） |
-| `stage.json` | 各阶段状态/耗时/错误类型 |
+| `stage.toml` | 各阶段状态/耗时/错误类型（可选） |
 | `result.json` | runner 视角的最终结果（可选，控制器以 exit code + 上述文件为准） |
 | `seal_graph.toml` 等 | v1 不需要；为未来 seal/derive 预留 |
 
-`stage.json` 示例：
+`stage.toml` 示例：
 
-```json
-{
-  "install": {"ok": true, "seconds": 3.2},
-  "precompile": {"ok": true, "seconds": 41.7},
-  "test": {"ok": false, "seconds": 12.1, "kind": "test_failures"}
-}
+```toml
+[install]
+ok = true
+seconds = 3.2
+
+[precompile]
+ok = true
+seconds = 41.7
+
+[test]
+ok = false
+seconds = 12.1
+kind = "test_failures"
 ```
 
 #### 6.8.3 runner 规则
 
 - **只依赖 stdlib + Pkg**，不 `using PkgEvalWin`；这样它能在最小 Julia 安装和容器里跑。
-- 所有路径来自 `job.json`/env，不写死 `/output`、`/PkgEval.jl`。
+- 所有路径来自 `job.toml`/env，不写死 `/output`、`/PkgEval.jl`。
 - 安装：`Pkg.activate(; temp=true)` → `Pkg.add(spec)`；失败写 `installed=false` 并退出非零。
 - 版本：从 `Pkg.dependencies()` 取；stdlib 特殊处理（不可指定版本）。
 - 无测试：`Base.find_package` + 检查 `test/runtests.jl`，没有则降级 `:load`。
@@ -985,7 +986,7 @@ docker run --name pe-<id> --label pkgeval.job=<id> --isolation=process
 
 | 项 | PkgEval | PkgEvalWin |
 |---|---|---|
-| 配置传递 | `repr(Configuration)` + `eval` | `job.json` |
+| 配置传递 | `repr(Configuration)` + `eval` | `job.toml`（stdlib TOML） |
 | 输出路径 | `/output` | `job.output_dir` |
 | runner 位置 | 挂载 `/PkgEval.jl` | 复制/挂载到作业目录 |
 | 依赖 | 沙箱内 `PkgEvalCore` | 无，纯 stdlib |
@@ -1270,9 +1271,9 @@ pkgeval-win run --package Example --julia 1.12.7
   → plan：解析 UUID/版本/依赖，写 plan.json
   → 解析/复用 Julia 安装
   → 获取 registry（只读）
-  → 创建 jobs/<id>/ 与 job.json
+  → 创建 jobs/<id>/ 与 job.toml
   → Job Object（内存/进程/时间；默认不绑核）
-  → julia.exe runner\main.jl job.json
+  → julia.exe runner\main.jl job.toml
       → Pkg.add(Example)
       → 预编译（Pkg.test 内建；可选 TestEnv）
       → Pkg.test(Example)
@@ -1368,7 +1369,7 @@ result = evaluate_job(config, packages[1])    # 单作业
 
 返回：`RunReport`（含 `Vector{Result}`、summary 路径、日志索引、基础设施错误）；PkgEval 兼容 DataFrame 作为后续 `to_dataframe`。
 
-v1 依赖尽量少：stdlib（`Pkg`、`TOML`、`Dates`、`Random`、`UUIDs`、`SHA`、`Downloads`）+ `JSON3` 用于 `job.json`/`result.json`；不引入 DataFrames/HTTP。
+v1 依赖尽量少：stdlib（`Pkg`、`TOML`、`Dates`、`Random`、`UUIDs`、`SHA`、`Downloads`）+ `JSON3` 用于 `plan.json`/`result.json`；job 文件用 TOML，不引入 DataFrames/HTTP。
 
 ---
 
@@ -1390,8 +1391,8 @@ v1 依赖尽量少：stdlib（`Pkg`、`TOML`、`Dates`、`Random`、`UUIDs`、`S
 
 1. `Project.toml` + `WinConfiguration`/`Package` + 路径/限制校验（不跑任何东西）。
 2. `plan`：解析 `--package/--packages-file/--path`，查 registry，写 `plan.json`；先在控制台打印解析结果。
-3. `runner/main.jl`：读 `job.json`，`Pkg.activate(temp=true)` → `Pkg.add` → `Pkg.test`，写 `output/*`。
-4. `LocalBackend`：直接起 Julia（不建 Job），打通 `job.json` → 日志 → `result.json`。
+3. `runner/main.jl`：读 `job.toml`，`Pkg.activate(temp=true)` → `Pkg.add` → `Pkg.test`，写 `output/*`。
+4. `LocalBackend`：直接起 Julia（不建 Job），打通 `job.toml` → 日志 → `result.json`。
 5. `summary.md` + 控制台表格：先让结果可读，再谈资源限制。
 6. `JobObjectBackend`：在 Local 的同一接口下加 Job Object、超时/日志/内存限制和清理。
 7. 最后才做 `--cache`、`diff`、容器、DataFrame 集成。
