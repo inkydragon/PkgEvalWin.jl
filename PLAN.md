@@ -1,7 +1,7 @@
 # PkgEvalWin.jl 实现计划
 
 > 依据：[`DESIGN.md`](DESIGN.md) v0.2（开发机、手动包列表、summary 优先、污染控制 + 可复现性）。
-> 状态：M1–M4 已完成（精确 plan/fingerprint/`--cache`/缓存维护/10×4 soak/diff）。完整依赖求解、自动 baseline 缓存、缓存内容哈希待做。
+> 状态：M1–M4 已完成（精确 plan/fingerprint/`--cache`/缓存维护/10×4 soak/diff/自动 baseline 缓存）。完整依赖求解、缓存内容哈希、baseline TTL 待做。
 
 ## 0. 原则
 
@@ -128,12 +128,15 @@ run --cache 第二次 -> 4.6s（首次 16.9s）
 - [x] `diff.md` + `diff.json` + 退出码（0 无回归、1 有回归、2 infra）
 - [x] 回归详情含 baseline/candidate 日志尾部
 - [x] `--baseline-run RUN_DIR` 复用已完成的 baseline（手动指定）
+- [x] 自动 baseline 缓存：按 Julia/registry/host/config/包内容哈希生成 key，原子写入 `cache/baselines/<key>`
+- [x] `--refresh-baseline` / `--no-baseline-cache`
+- [ ] baseline 缓存 TTL/容量淘汰
 
 ### 4.1 验收
 
 ```text
-Linux：62 tests passed
-Windows 1.13.3：68 tests passed
+Linux：66 tests passed
+Windows 1.13.3：72 tests passed
 ConditionalPkg：baseline PASS -> candidate FAIL/test_failures，分类 regression，exit=1
 同配置 diff -> unchanged，exit=0
 ```
@@ -146,7 +149,7 @@ ConditionalPkg：baseline PASS -> candidate FAIL/test_failures，分类 regressi
 - [x] `job.jl` 拆分（result/jobenv/run/report）+ `format.jl` 去重
 - [x] `DepotLayout` / `clean_julia_env` 统一环境策略
 - [ ] 缓存跨进程锁
-- [ ] 自动 baseline 缓存
+- [x] 自动 baseline 缓存
 
 ## 6. 后续（非 v1 必需）
 

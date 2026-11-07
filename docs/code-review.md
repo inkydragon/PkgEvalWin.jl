@@ -11,12 +11,12 @@
 | M2 Job Object | 完成 | CreateProcessW、Job 限制、整棵树终止、`--jobs` 并发 |
 | M3 可复现/缓存 | 主体完成 | registry 精确版本、fingerprint、`--cache`、缓存维护、10×4 soak |
 | M4 diff | 完成 | baseline/candidate、版本 pin、`diff.md`/`diff.json`、退出码 |
-| 后续 | 未开始 | 自动 baseline 缓存、容器、DataFrame/agent、完整依赖求解 |
+| 后续 | 部分 | 自动 baseline 缓存已完成；容器、DataFrame/agent、完整依赖求解未开始 |
 
 规模：
 
 - `src/` 约 2.8k 行，`runner/` 约 160 行，测试约 300 行；
-- Linux：62 tests；Windows 1.13.3：68 tests（含 Windows-only supervisor/diff）；
+- Linux：66 tests；Windows 1.13.3：72 tests（含 Windows-only supervisor/diff）；
 - Windows 10 包 × 4 并发 soak：8 passed、2 个真实包失败、0 infra、无残留进程。
 
 ## 2. 做得好的部分
@@ -61,9 +61,7 @@
    - 版本变化会压过 regression/fixed 分类；如果 candidate 换了版本且失败，报告只看到 `version_changed`。
    - 建议：`version_changed` 作为 tag，同时保留 regression/fixed；或者输出 `version_changed` + “candidate failed”。
 
-5. **baseline 复用是手动的**
-   - `--baseline-run` 可复用，但没有按 `(Julia commit, package version, config hash, fingerprint)` 自动命中。
-   - 这是 diff 用于持续 PR 检查的关键缺口。
+5. ~~baseline 复用是手动的~~ **已完成**：`diff` 自动按 Julia/registry/host/config/包内容哈希命中 `cache/baselines/<key>`；保留 `--baseline-run`/`--refresh-baseline`/`--no-baseline-cache`。仍缺 TTL/容量淘汰。
 
 6. **plan 解析不是完整 solver**
    - 目前按 registry 的 Julia compat 选最新版本；依赖冲突可能让 candidate 在 `Pkg.add` 时改选版本。
@@ -117,6 +115,7 @@
 - Windows CI 矩阵目前是 Julia 1.10/1.12；本地验证过 1.10/1.11/1.13，建议加 1.13。
 - Job Object fixture 没覆盖 memory limit/process limit 的自动化断言；目前只有手动/ soak 证据。
 - diff 没有 flaky 判定；`--retry` 只重试 `:fail`，`crash/kill` 不重试是刻意的，但 diff 报告应标注“可能是资源/超时噪声”。
+- baseline 缓存没有 TTL/容量淘汰；registry/Julia/包内容变化会换 key。
 
 ## 5. 建议的重构顺序
 
@@ -125,7 +124,7 @@
 | 1 | Backend 接口 + `ProcessResult` 统一 | 中 | 去掉 `if backend`，为容器/未来后端留缝 |
 | 2 | ~~拆 `job.jl` + `format.jl`~~ 已完成 | 低 | 降低单文件复杂度，便于 review |
 | 3 | ~~`DepotLayout`/`clean_julia_env`~~ 已完成 | 低 | 消除三处环境策略漂移 |
-| 4 | 自动 baseline 缓存 | 中 | diff 可用于持续 PR |
+| 4 | ~~自动 baseline 缓存~~ 已完成 | 中 | diff 可用于持续 PR |
 | 5 | 缓存文件锁 + IO 指标 | 中 | 多进程安全、结果完整 |
 | 6 | 完整依赖求解/dry-run | 高 | 提高 plan 精度 |
 
@@ -146,4 +145,4 @@ WIN_JULIA=/mnt/d/env/julia/.julia/juliaup/julia-1.13.3+0.x64.w64.mingw32/bin/jul
 ## 7. 结论
 
 当前实现已经越过“能跑”的阶段：有真实 Job Object、真实 Windows 测试、真实 soak、可读结果和差分。  
-下一阶段的主要风险不是功能缺失，而是 **job 执行层过于集中、backend 抽象名存实亡、diff 的 baseline 复用/缓存并发还不够产品化**。优先做低风险拆分和自动 baseline 缓存，比继续加新后端更划算。
+下一阶段的主要风险不是功能缺失，而是 **backend 抽象名存实亡、缓存清理的跨进程并发、baseline 缓存缺少 TTL/淘汰**。低风险拆分和自动 baseline 缓存已经完成，下一步应处理 backend 接口与缓存生命周期。

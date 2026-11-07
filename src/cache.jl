@@ -38,7 +38,7 @@ function print_cache_info(io::IO, config::WinConfiguration)
     println(io, "root:        ", abspath(config.root))
     println(io, "slot depots: ", info.slot_count, " (", Base.format_bytes(info.slot_bytes), ")")
     println(io, "cache:       ", Base.format_bytes(info.depots_bytes),
-            " (registry, Julia installs, downloads)")
+            " (registry, baselines, Julia installs, downloads)")
     println(io, "free disk:   ", Base.format_bytes(info.free_bytes))
     return info
 end
@@ -105,6 +105,7 @@ function clean_cache!(config::WinConfiguration; all::Bool=false)
         for name in ("packages", "compiled", "artifacts", "scratchspaces", "logs")
             rm(joinpath(depot, name); recursive=true, force=true)
         end
+        rm(joinpath(abspath(config.root), "cache", "baselines"); recursive=true, force=true)
     end
     return nothing
 end

@@ -13,12 +13,10 @@ struct DiffReport
     dir::String
     markdown_path::String
     json_path::String
+    baseline_cache_hit::Bool
+    baseline_cache_key::Union{Nothing,String}
 end
 
-function host_identity(config::WinConfiguration)
-    return string(Sys.MACHINE, "|", Sys.KERNEL, "|", Sys.ARCH, "|", gethostname(),
-                  "|", Sys.CPU_THREADS, "|", Int64(Sys.total_memory()), "|", config.backend)
-end
 
 function diff_status(baseline::Result, candidate::Result)
     (baseline.infra || candidate.infra) && return :infra
@@ -101,6 +99,9 @@ function write_diff_markdown(report::DiffReport)
         println(io, "- Candidate fingerprint: `", report.candidate.fingerprint, "`")
         identity = host_identity(report.baseline.config) == host_identity(report.candidate.config)
         println(io, "- Same host identity: `", identity, "`")
+        println(io, "- Baseline cache: `", report.baseline_cache_hit ? "hit" : "miss", "`",
+                report.baseline_cache_key === nothing ? "" :
+                " (`" * report.baseline_cache_key * "`)")
         println(io)
         println(io, "**", length(report.entries), " packages:** ",
                 join(["$(status)=$(counts[status])" for status in
@@ -181,7 +182,9 @@ function write_diff_json(report::DiffReport)
             "julia" => string(report.baseline.julia.version),
             "spec" => report.baseline.julia.spec,
             "commit" => report.baseline.julia.commit,
-            "fingerprint" => report.baseline.fingerprint),
+            "fingerprint" => report.baseline.fingerprint,
+            "cache_hit" => report.baseline_cache_hit,
+            "cache_key" => report.baseline_cache_key),
         "candidate" => Dict{String,Any}(
             "run_dir" => report.candidate.run_dir,
             "julia" => string(report.candidate.julia.version),
@@ -210,6 +213,7 @@ function print_diff_summary(report::DiffReport; io::IO=stdout)
     counts = diff_counts(report.entries)
     println(io, "Baseline: ", report.baseline.julia.version, " (", report.baseline.julia.spec, ")")
     println(io, "Candidate: ", report.candidate.julia.version, " (", report.candidate.julia.spec, ")")
+    println(io, "Baseline cache: ", report.baseline_cache_hit ? "hit" : "miss")
     println(io)
     for status in (:regression, :new_skip, :fixed, :still_failing, :unchanged, :version_changed, :infra)
         haskey(counts, status) || continue
@@ -243,7 +247,9 @@ function diff(baseline::WinConfiguration, candidate::WinConfiguration,
               packages::Vector{Package};
               jobs::Integer=effective_jobs(baseline), retry::Integer=0,
               dir::Union{Nothing,String}=nothing,
-              baseline_run::Union{Nothing,String}=nothing)
+              baseline_run::Union{Nothing,String}=nothing,
+              refresh_baseline::Bool=false,
+              use_baseline_cache::Bool=true)
     isempty(packages) && throw(ArgumentError("no packages requested"))
     host_identity(baseline) == host_identity(candidate) ||
         @warn "baseline and candidate host identity differ" baseline=host_identity(baseline) candidate=host_identity(candidate)
@@ -253,9 +259,19 @@ function diff(baseline::WinConfiguration, candidate::WinConfiguration,
     end
     baseline_config = WinConfiguration(baseline; cache_mode=:fresh)
     candidate_config = WinConfiguration(candidate; cache_mode=:fresh)
-    baseline_report = baseline_run === nothing ?
-        evaluate(baseline_config, packages; jobs, retry) :
+    baseline_cache_hit = false
+    baseline_cache_key_value = nothing
+    baseline_report = if baseline_run !== nothing
         load_run_report(baseline_run, baseline_config)
+    elseif use_baseline_cache
+        report, hit, key = baseline_cached_report(baseline_config, packages;
+                                                  jobs, retry, refresh=refresh_baseline)
+        baseline_cache_hit = hit
+        baseline_cache_key_value = key
+        report
+    else
+        evaluate(baseline_config, packages; jobs, retry)
+    end
     # Pin the candidate to the exact versions the baseline resolved.
     candidate_report = evaluate(candidate_config, baseline_report.packages; jobs, retry,
                                 resolve_versions=false)
@@ -265,7 +281,8 @@ function diff(baseline::WinConfiguration, candidate::WinConfiguration,
         joinpath(abspath(baseline.root), "diffs", new_run_id()) : abspath(dir)
     mkpath(diff_dir)
     report = DiffReport(baseline_report, candidate_report, entries, diff_dir,
-                        joinpath(diff_dir, "diff.md"), joinpath(diff_dir, "diff.json"))
+                        joinpath(diff_dir, "diff.md"), joinpath(diff_dir, "diff.json"),
+                        baseline_cache_hit, baseline_cache_key_value)
     write_diff_markdown(report)
     write_diff_json(report)
     return report

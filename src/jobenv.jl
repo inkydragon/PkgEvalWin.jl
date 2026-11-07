@@ -108,6 +108,13 @@ function capture_registry(depot::AbstractString, root::AbstractString)
     dst = joinpath(abspath(root), "cache", "depot", "registries")
     lock(registry_lock) do
         try
+            # Once the shared cache is seeded, keep it as the source of truth.
+            # Overwriting it with a job-local copy changes the registry tree
+            # hash after a baseline key has been computed and defeats the
+            # baseline cache.
+            if ispath(joinpath(dst, "General")) || isfile(joinpath(dst, "General.toml"))
+                return
+            end
             mkpath(dst)
             cp(src, dst; force=true)
         catch err

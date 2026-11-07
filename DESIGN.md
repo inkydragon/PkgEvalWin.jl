@@ -4,7 +4,7 @@
 > 日期：2026-11-06  
 > 参考基线：本地 `~/jl/PkgEval.jl`（master `ee0b6e83`，含 i686 支持）  
 > 关联讨论：[JuliaCI/PkgEval.jl#326 — Discussing a Windows backend for PkgEval](https://github.com/JuliaCI/PkgEval.jl/issues/326)  
-> 实现状态：M1–M4（精确 plan/fingerprint、local/Job Object、并发/retry/resume、`--cache`、baseline/candidate 差分）已落地；代码评审见 [`docs/code-review.md`](docs/code-review.md)，进度见 [`PLAN.md`](PLAN.md)。
+> 实现状态：M1–M4（精确 plan/fingerprint、local/Job Object、并发/retry/resume、`--cache`、baseline/candidate 差分 + 自动 baseline 缓存）已落地；代码评审见 [`docs/code-review.md`](docs/code-review.md)，进度见 [`PLAN.md`](PLAN.md)。
 
 ## 设计输入（已确认）
 
@@ -1308,7 +1308,7 @@ diff --baseline release --candidate pr123 --packages packages.txt
   → summary.md：回归列表 + 日志尾部 + 复现命令
 ```
 
-差分的关键：**同一包版本**。实现上先跑 baseline，再把 baseline 解析出的精确版本作为 candidate 的 pin；如果 candidate 仍解析到不同版本，报告标注 `version_changed`，不要把依赖升级误判为 PR 回归。`--baseline-run` 可以复用手动保留的 baseline 运行结果。
+差分的关键：**同一包版本**。实现上先跑 baseline，再把 baseline 解析出的精确版本作为 candidate 的 pin；如果 candidate 仍解析到不同版本，报告标注 `version_changed`，不要把依赖升级误判为 PR 回归。`--baseline-run` 可以复用手动保留的 baseline 运行结果；默认的自动 baseline 缓存按 Julia/registry/host/config/包内容哈希命中 `cache/baselines/<key>`，并原子写入。
 
 ---
 

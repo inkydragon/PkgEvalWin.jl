@@ -36,6 +36,8 @@ Options:
   --baseline SPEC            diff: baseline Julia (e.g. 1.12.7)
   --candidate SPEC           diff: candidate Julia (e.g. pr123)
   --baseline-run RUN_DIR     diff: reuse a completed baseline run
+  --refresh-baseline         diff: ignore and replace the baseline cache
+  --no-baseline-cache        diff: do not read/write the baseline cache
   --goal test|load           default test; load skips Pkg.test
   --json                     machine-readable doctor/plan output
   --keep                     keep job directories for debugging
@@ -47,7 +49,8 @@ const VALUE_OPTIONS = Set(["julia", "package", "packages-file", "path", "rev", "
                            "threads", "name", "plan", "resume", "run", "only", "out",
                            "min-free-gb", "baseline", "candidate", "baseline-run"])
 const FLAG_OPTIONS = Set(["json", "keep", "help", "skip-known-bad", "retry-failed",
-                          "cache", "clean-cache", "no-resolve", "clean", "all"])
+                          "cache", "clean-cache", "no-resolve", "clean", "all",
+                          "refresh-baseline", "no-baseline-cache"])
 
 function parse_cli(args::Vector{String})
     opts = Dict{String,Vector{String}}()
@@ -261,7 +264,9 @@ function cmd_diff(opts, flags)
                packages_from_plan(joinpath(baseline_run, "plan.json"))
     retry = something(tryparse(Int, something(opt(opts, "retry", nothing), "0")), 0)
     report = diff(baseline, candidate, packages;
-                  jobs=effective_jobs(baseline), retry, baseline_run)
+                  jobs=effective_jobs(baseline), retry, baseline_run,
+                  refresh_baseline=("refresh-baseline" in flags),
+                  use_baseline_cache=!("no-baseline-cache" in flags))
     if "json" in flags
         print(read(report.json_path, String))
     else

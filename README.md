@@ -2,7 +2,7 @@
 
 在 Windows 上运行 PkgEval 风格包评测的独立实现。目标宿主是开发者 Windows 机器；包集合由用户手动提供；结果面向开发者阅读。
 
-**状态**：M1–M4 已实现（精确 plan / fingerprint / `--cache` / 缓存维护 / diff）。完整依赖求解、自动 baseline 缓存、容器尚未实现。
+**状态**：M1–M4 已实现（精确 plan / fingerprint / `--cache` / 缓存维护 / diff / 自动 baseline 缓存）。完整依赖求解、容器尚未实现。
 
 - [架构设计（中文）](DESIGN.md)
 - [实现计划](PLAN.md)
@@ -42,7 +42,7 @@ julia --project bin/pkgeval-win.jl diff \
 - `plan`：解析 `--package` / `--packages-file` / `--path`，从 registry 解析精确版本，写含 `registry_commit`/`host_fingerprint` 的 `plan.json`；`--no-resolve` 可离线跳过；
 - `run`：每作业独立 depot/home/tmp，`Pkg.add` 或 `Pkg.develop` → `Pkg.test`；Windows 默认 Job Object（内存/进程数/整棵进程树/超时/日志/非活动），`--jobs` 并发、`--retry N`、`--resume`、`--cache`；失败分类和 `summary.md`；
 - `collect`：从 run 目录读取失败包和日志尾部；
-- `diff`：baseline/candidate 两次评测，按 regression/new_skip/fixed/still_failing/version_changed/infra 分类，输出 `diff.md`/`diff.json`；`--baseline-run` 可复用已完成的 baseline；
+- `diff`：baseline/candidate 两次评测，按 regression/new_skip/fixed/still_failing/version_changed/infra 分类，输出 `diff.md`/`diff.json`；baseline 默认自动缓存（`--refresh-baseline` 强制重跑，`--baseline-run` 手动复用）；
 - fixture：Hello/Fail/NoTests/Conditional，覆盖 pass/fail/load/diff。
 
 ## 已知限制
@@ -55,12 +55,12 @@ julia --project bin/pkgeval-win.jl diff \
 - backend 抽象尚未落地；`run_job` 仍有 `if config.backend` 分支。
 - `plan` 的版本是“registry 中与当前 Julia 兼容的最新非 yanked 版本”，不是完整依赖求解；复杂包可能仍需在 run 时由 Pkg 重新求解。
 - `--cache` 目前是 slot depot 复用 + `--clean-cache` 复位，尚未做内容哈希校验/自动淘汰。
-- 差分默认会重跑 baseline；可用 `--baseline-run` 手动复用，自动 baseline 缓存尚未实现。
+- 自动 baseline 缓存还没有 TTL/容量淘汰；registry/Julia/包/fingerprint 变化会使 key 失效。
 - 容器、DataFrame/Nanosoldier 集成、agent skill 都是后续工作。
 
 ## 验证规模
 
-- 单元/集成测试：Linux 62、Windows 68（Julia 1.10/1.11/1.13），含 diff regression/fixed/unchanged。
+- 单元/集成测试：Linux 66、Windows 72（Julia 1.10/1.11/1.13），含 diff regression/fixed/unchanged。
 - Windows 10 包 × 4 并发 soak（`--cache`）：8 passed、2 个真实 Windows 失败、0 基础设施错误、无残留进程；清单见 [`validation/soak-packages.txt`](validation/soak-packages.txt)。
 
-Windows 测试方法见 [`docs/windows-testing.md`](docs/windows-testing.md)；已在 Windows 11 + Julia 1.10.13/1.11.2/1.13.3 上跑通 68 个测试。
+Windows 测试方法见 [`docs/windows-testing.md`](docs/windows-testing.md)；已在 Windows 11 + Julia 1.10.13/1.11.2/1.13.3 上跑通 72 个测试。

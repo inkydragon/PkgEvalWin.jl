@@ -83,6 +83,11 @@ function julia_share_depots(julia::JuliaInstall)
             if isdir(candidate)]
 end
 
+function host_identity(config::WinConfiguration)
+    return string(Sys.MACHINE, "|", Sys.KERNEL, "|", Sys.ARCH, "|", gethostname(),
+                  "|", Sys.CPU_THREADS, "|", Int64(Sys.total_memory()), "|", config.backend)
+end
+
 function resolve_julia(config::WinConfiguration)
     spec = strip(config.julia)
     path = if spec == "current"
