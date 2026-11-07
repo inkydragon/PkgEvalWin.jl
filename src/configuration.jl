@@ -83,7 +83,7 @@ function effective_jobs(config::WinConfiguration)
 end
 
 function validate_config(config::WinConfiguration)
-    isempty(config.julia) && throw(ArgumentError("julia must not be empty"))
+    isempty(strip(config.julia)) && throw(ArgumentError("julia must not be empty"))
     config.goal in (:test, :load) ||
         throw(ArgumentError("unsupported goal $(config.goal); expected :test or :load"))
     config.backend in (:local, :jobobject) ||
@@ -94,14 +94,25 @@ function validate_config(config::WinConfiguration)
         throw(ArgumentError("unsupported cache_mode $(config.cache_mode); expected :fresh or :slot"))
     config.arch == string(Sys.ARCH) ||
         throw(ArgumentError("target architecture $(config.arch) is not supported on $(Sys.MACHINE)"))
+    config.registry == "master" || throw(ArgumentError("only the default registry is supported"))
+    for (name, value) in ((:time_limit, config.time_limit), (:inactivity_limit, config.inactivity_limit), (:min_free_gb, config.min_free_gb))
+        isfinite(value) || throw(ArgumentError("$name must be finite"))
+    end
+    config.inactivity_limit > 0 || throw(ArgumentError("inactivity_limit must be positive"))
+    config.min_free_gb * GIB < typemax(Int64) || throw(ArgumentError("min_free_gb overflows"))
+    for entry in config.env
+        occursin(r"^[A-Za-z_][A-Za-z0-9_]*=", entry) && !occursin('\0', entry) ||
+            throw(ArgumentError("invalid environment entry: $(repr(entry))"))
+    end
     config.time_limit > 0 || throw(ArgumentError("time_limit must be positive"))
     config.log_limit > 0 || throw(ArgumentError("log_limit must be positive"))
     config.memory_limit >= 0 || throw(ArgumentError("memory_limit must be non-negative"))
+    config.process_limit <= typemax(UInt32) || throw(ArgumentError("process_limit overflows Windows DWORD"))
     config.process_limit > 0 || throw(ArgumentError("process_limit must be positive"))
     config.threads >= 1 || throw(ArgumentError("threads must be at least 1"))
     config.jobs >= 0 || throw(ArgumentError("jobs must be non-negative"))
     config.min_free_gb >= 0 || throw(ArgumentError("min_free_gb must be non-negative"))
-    isempty(config.root) && throw(ArgumentError("root must not be empty"))
+    isempty(strip(config.root)) && throw(ArgumentError("root must not be empty"))
     occursin('\0', config.root) && throw(ArgumentError("root must not contain NUL"))
     length(abspath(config.root)) > 220 &&
         @warn "root path is long; Windows packages may hit MAX_PATH" root=config.root

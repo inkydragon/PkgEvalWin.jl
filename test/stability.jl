@@ -8,6 +8,21 @@ const PW = PkgEvalWin
     @test status == :fail && reason == :test_failures && :precompile in tags
     @test PW.classify(; exitcode=UInt32(139), installed=false, log="")[1] == :crash
     @test PW.classify(; exitcode=UInt32(1), log="ReadOnlyMemoryError")[2] == :unknown
+    for cfg in (WinConfiguration(time_limit=Inf), WinConfiguration(inactivity_limit=NaN),
+                WinConfiguration(min_free_gb=Inf), WinConfiguration(registry="other"),
+                WinConfiguration(env=["=bad"]), WinConfiguration(env=["BAD\0=x"]))
+        @test_throws ArgumentError validate_config(cfg)
+    end
+    for args in (["run", "--jobs", "oops"], ["run", "--retry", "-1"],
+                 ["run", "--jobs", "1", "--jobs", "2"], ["cache", "--time-limit", "1s"],
+                 ["run", "--retry-failed"], ["run", "--root", ""],
+                 ["diff", "--refresh-baseline", "--no-baseline-cache"],
+                 ["run", "--memory", "999999999999999999999999TiB"])
+        @test PW.main(args) == 3
+    end
+    opts, flags = PW.parse_cli(["--min-free-gb", "3", "--log-limit", "2MiB", "--process-limit", "7", "--inactivity-limit", "9s"])
+    cfg = PW.config_from_opts(opts, flags)
+    @test cfg.min_free_gb == 3 && cfg.log_limit == 2^21 && cfg.process_limit == 7 && cfg.inactivity_limit == 9
     @test_throws ArgumentError PW.result_from_dict(Dict("schema" => "pkgeval-win-result/1"), ".")
     mktempdir() do dir
         path = joinpath(dir, "unicode.log")

@@ -32,6 +32,7 @@ block a run are errors; Docker and admin-only capabilities are intentionally
 not required.
 """
 function doctor(config::WinConfiguration; json::Bool=false)
+    validate_config(config)
     checks = Check[]
 
     push!(checks, Check("os", true, "info",
@@ -95,6 +96,10 @@ function doctor(config::WinConfiguration; json::Bool=false)
         nothing
     end
     if cache !== nothing
+        floor = Int64(512) * MIB
+        push!(checks, Check("disk_space", cache.free_bytes >= floor,
+            cache.free_bytes >= floor ? "info" : "error",
+            "hard floor 512 MiB; cleanup threshold $(config.min_free_gb) GiB"))
         push!(checks, Check("cache", true, "info",
             string(cache.slot_count, " slot depots, ", Base.format_bytes(cache.slot_bytes),
                    "; free ", Base.format_bytes(cache.free_bytes))))

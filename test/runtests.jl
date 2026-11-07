@@ -5,6 +5,7 @@ const FIXTURES = joinpath(@__DIR__, "fixtures")
 
 include("stability.jl")
 include("policy_contracts.jl")
+include("final_contracts.jl")
 include("resolver_contracts.jl")
 include("cache_protocol_contracts.jl")
 

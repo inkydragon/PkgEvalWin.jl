@@ -23,10 +23,13 @@ Options:
   --path DIR                 local package checkout (Pkg.develop)
   --julia SPEC               current (default), local path, or juliaup version
   --root DIR                 state directory (default ~/.pkgevalwin)
-  --jobs N                   planned concurrency (sequential in M1)
+  --jobs N                   concurrent package workers
   --time-limit 30m           per-package wall clock
   --memory 8GiB              per-package memory budget
-  --retry N                  re-run packages that finish with :fail (default 0)
+  --log-limit 1MiB           per-package log budget
+  --process-limit 256        Windows Job active process limit
+  --inactivity-limit 300s    inactivity threshold
+  --retry N                  additional attempts for transient failures (default 0)
   --resume RUN_DIR           continue an interrupted run; skip completed packages
   --retry-failed             with --resume, also rerun non-passing packages
   --cache                    reuse per-worker slot depots across runs
@@ -47,7 +50,7 @@ end
 const VALUE_OPTIONS = Set(["julia", "package", "packages-file", "path", "rev", "url",
                            "root", "jobs", "time-limit", "memory", "retry", "goal",
                            "threads", "name", "plan", "resume", "run", "only", "out",
-                           "min-free-gb", "baseline", "candidate", "baseline-run"])
+                           "log-limit", "process-limit", "inactivity-limit", "min-free-gb", "baseline", "candidate", "baseline-run"])
 const FLAG_OPTIONS = Set(["json", "keep", "help", "skip-known-bad", "retry-failed",
                           "cache", "clean-cache", "no-resolve", "clean", "all",
                           "refresh-baseline", "no-baseline-cache"])
@@ -63,10 +66,14 @@ function parse_cli(args::Vector{String})
         elseif startswith(arg, "--")
             key = String(arg[3:end])
             if key in FLAG_OPTIONS
+                key in flags && throw(ArgumentError("duplicate --$key"))
                 push!(flags, key)
             elseif key in VALUE_OPTIONS
                 i == length(args) && throw(ArgumentError("missing value for --$key"))
                 i += 1
+                key in ("package", "packages-file", "path") || !haskey(opts, key) || throw(ArgumentError("duplicate --$key"))
+                isempty(strip(args[i])) && throw(ArgumentError("empty value for --$key"))
+                startswith(args[i], "--") && throw(ArgumentError("missing value for --$key"))
                 push!(get!(opts, key, String[]), args[i])
             else
                 throw(ArgumentError("unknown option --$key"))
@@ -95,6 +102,7 @@ function parse_bytes(text::AbstractString)
              unit == "mib" ? 2.0^20 :
              unit == "gib" ? 2.0^30 :
              unit == "tib" ? 2.0^40 : 1.0
+    isfinite(value * factor) && value * factor < typemax(Int64) || throw(ArgumentError("byte size overflows"))
     return Int64(round(value * factor))
 end
 
@@ -104,6 +112,7 @@ function parse_seconds(text::AbstractString)
     value = parse(Float64, m.captures[1])
     unit = lowercase(something(m.captures[2], "s"))
     factor = unit == "s" ? 1.0 : unit == "m" ? 60.0 : unit == "h" ? 3600.0 : 1.0
+    isfinite(value * factor) || throw(ArgumentError("duration overflows"))
     return value * factor
 end
 
@@ -112,11 +121,15 @@ function config_from_opts(opts, flags; julia_override=nothing, name_override=not
         name=something(name_override, opt(opts, "name", nothing), "run"),
         julia=something(julia_override, opt(opts, "julia", nothing), "current"),
         root=something(opt(opts, "root", nothing), joinpath(homedir(), ".pkgevalwin")),
-        jobs=something(tryparse(Int, something(opt(opts, "jobs", nothing), "0")), 0),
-        threads=something(tryparse(Int, something(opt(opts, "threads", nothing), "1")), 1),
+        jobs=parse_integer(opts, "jobs", 0),
+        threads=parse_integer(opts, "threads", 1),
         time_limit=parse_seconds(something(opt(opts, "time-limit", nothing), "30m")),
         memory_limit=opt(opts, "memory", nothing) === nothing ? 0 :
                      parse_bytes(opt(opts, "memory")),
+        min_free_gb=parse(Float64, opt(opts, "min-free-gb", "2")),
+        log_limit=parse_bytes(opt(opts, "log-limit", "1MiB")),
+        process_limit=parse_integer(opts, "process-limit", 256),
+        inactivity_limit=parse_seconds(opt(opts, "inactivity-limit", "300s")),
         goal=Symbol(something(opt(opts, "goal", nothing), "test")),
         keep_workdir=("keep" in flags),
         cache_mode=("cache" in flags ? :slot : :fresh),
@@ -126,7 +139,9 @@ end
 function build_packages(opts)
     packages = Package[]
     if haskey(opts, "packages-file")
-        append!(packages, packages_from_file(last(opts["packages-file"])))
+        for file in opts["packages-file"]
+            append!(packages, packages_from_file(file))
+        end
     end
     global_rev = opt(opts, "rev", nothing)
     global_url = opt(opts, "url", nothing)
@@ -188,14 +203,14 @@ function latest_run(root::AbstractString)
 end
 
 function cmd_doctor(opts, flags)
-    config = config_from_opts(opts, flags)
+    config = validate_config(config_from_opts(opts, flags))
     checks = doctor(config; json=("json" in flags))
     any(check -> !check.ok && check.level == "error", checks) && return 2
     return 0
 end
 
 function cmd_plan(opts, flags)
-    config = config_from_opts(opts, flags)
+    config = validate_config(config_from_opts(opts, flags))
     packages = build_packages(opts)
     plan_path = joinpath(abspath(config.root), "plans", "plan-" * new_run_id() * ".json")
     mkpath(dirname(plan_path))
@@ -215,7 +230,7 @@ function cmd_run(opts, flags)
     if "clean-cache" in flags
         clean_slots!(config)
     end
-    retry = something(tryparse(Int, something(opt(opts, "retry", nothing), "0")), 0)
+    retry = parse_integer(opts, "retry", 0)
     resume_dir = opt(opts, "resume", nothing)
     report = evaluate(config, packages; retry,
                       resume_dir, retry_failed=("retry-failed" in flags),
@@ -268,7 +283,7 @@ function cmd_diff(opts, flags)
     candidate = config_from_opts(opts, flags; julia_override=candidate_spec, name_override="candidate")
     packages = baseline_run === nothing ? build_packages(opts) :
                packages_from_plan(joinpath(baseline_run, "plan.json"))
-    retry = something(tryparse(Int, something(opt(opts, "retry", nothing), "0")), 0)
+    retry = parse_integer(opts, "retry", 0)
     report = diff(baseline, candidate, packages;
                   jobs=effective_jobs(baseline), retry, baseline_run,
                   refresh_baseline=("refresh-baseline" in flags),
@@ -282,7 +297,7 @@ function cmd_diff(opts, flags)
 end
 
 function cmd_cache(opts, flags)
-    config = config_from_opts(opts, flags)
+    config = validate_config(config_from_opts(opts, flags))
     if "clean" in flags
         clean_cache!(config; all=("all" in flags))
     end
@@ -306,6 +321,7 @@ function main(args::Vector{String}=ARGS)
     command = args[1]
     try
         opts, flags = parse_cli(args[2:end])
+        validate_cli(command, opts, flags)
         ("help" in flags) && (usage(); return 0)
         command == "doctor" && return cmd_doctor(opts, flags)
         command == "plan" && return cmd_plan(opts, flags)
@@ -318,6 +334,42 @@ function main(args::Vector{String}=ARGS)
         println(stderr, "pkgeval-win: ", sprint(showerror, err))
         return 3
     end
+end
+
+function parse_integer(opts, key, default)
+    text = opt(opts, key, string(default))
+    n = tryparse(Int, text)
+    n === nothing && throw(ArgumentError("invalid integer for --$key: $text"))
+    n >= 0 || throw(ArgumentError("--$key must be non-negative"))
+    key == "retry" && n == typemax(Int) && throw(ArgumentError("--retry is too large"))
+    return n
+end
+
+function validate_cli(command, opts, flags)
+    common = Set(["root", "json", "help"])
+    execution = Set(["julia", "name", "jobs", "threads", "time-limit", "memory", "goal", "keep", "cache", "min-free-gb", "log-limit", "process-limit", "inactivity-limit"])
+    inputs = Set(["package", "packages-file", "path", "rev", "url", "plan", "no-resolve"])
+    allowed = command == "run" ? union(common, execution, inputs, Set(["retry", "resume", "retry-failed", "clean-cache"])) :
+        command == "plan" ? union(common, inputs, Set(["julia", "name"])) :
+        command == "diff" ? union(common, setdiff(execution, Set(["julia"])), inputs, Set(["retry", "baseline", "candidate", "baseline-run", "refresh-baseline", "no-baseline-cache"])) :
+        command == "doctor" ? union(common, setdiff(execution, Set(["keep", "name", "cache"]))) :
+        command == "cache" ? union(common, Set(["clean", "all", "min-free-gb"])) :
+        command == "collect" ? Set(["root", "help", "run", "only"]) : throw(ArgumentError("unknown command $command"))
+    for key in union(Set(keys(opts)), flags)
+        key in allowed || throw(ArgumentError("--$key is not applicable to $command"))
+    end
+    "retry-failed" in flags && !haskey(opts, "resume") && throw(ArgumentError("--retry-failed requires --resume"))
+    haskey(opts, "resume") && "no-resolve" in flags && throw(ArgumentError("--no-resolve is not applicable to resume"))
+    haskey(opts, "resume") && any(haskey(opts, k) for k in inputs) && throw(ArgumentError("--resume conflicts with package inputs"))
+    haskey(opts, "plan") && any(haskey(opts, k) for k in ("package", "packages-file", "path")) && throw(ArgumentError("--plan conflicts with package inputs"))
+    haskey(opts, "baseline-run") && any(haskey(opts, key) for key in inputs) && throw(ArgumentError("--baseline-run conflicts with package inputs"))
+    any(haskey(opts, key) for key in ("rev", "url")) && !haskey(opts, "package") && throw(ArgumentError("--rev/--url require --package"))
+    haskey(opts, "baseline") && haskey(opts, "baseline-run") && throw(ArgumentError("choose --baseline or --baseline-run"))
+    "refresh-baseline" in flags && "no-baseline-cache" in flags && throw(ArgumentError("conflicting baseline cache options"))
+    "all" in flags && !("clean" in flags) && throw(ArgumentError("--all requires --clean"))
+    opt(opts, "only", "failed") == "failed" || throw(ArgumentError("--only supports failed"))
+    parse_integer(opts, "retry", 0)
+    return nothing
 end
 
 function resume_config_from_opts(opts, flags)
