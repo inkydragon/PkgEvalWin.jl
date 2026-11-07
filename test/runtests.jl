@@ -77,6 +77,11 @@ end
         @test result.log_path !== missing
         @test isfile(joinpath(report.run_dir, "logs", result.log_path))
 
+        # Resuming a completed run must not execute the package again.
+        resumed = evaluate(config, [hello]; jobs=1, resume_dir=report.run_dir)
+        @test resumed.run_dir == report.run_dir
+        @test resumed.results[1].status == :test
+
         fail = package_from_path(joinpath(FIXTURES, "FailPkg"))
         report = evaluate(config, [fail]; jobs=1)
         @test report.results[1].status == :fail

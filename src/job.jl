@@ -228,6 +228,51 @@ function result_dict(result::Result)
     )
 end
 
+function json_value(data, key, default=nothing)
+    return haskey(data, key) ? data[key] : default
+end
+
+function result_from_dict(data, run_dir::AbstractString)
+    status = Symbol(String(data["status"]))
+    reason_value = json_value(data, "reason", nothing)
+    reason = reason_value === nothing ? missing : Symbol(String(reason_value))
+    version_value = json_value(data, "version", nothing)
+    version = version_value === nothing ? missing : VersionNumber(String(version_value))
+    tags = Symbol.(String.(collect(json_value(data, "tags", String[]))))
+    log_name = json_value(data, "log_path", nothing)
+    log = ""
+    if log_name !== nothing
+        log_path = joinpath(run_dir, "logs", String(log_name))
+        isfile(log_path) && (log = String(read(log_path)))
+    end
+    return Result(;
+        configuration=String(json_value(data, "configuration", "unnamed")),
+        package=String(data["package"]),
+        version, status, reason, tags,
+        duration=Float64(json_value(data, "duration", 0.0)),
+        wall_duration=Float64(json_value(data, "wall_duration", 0.0)),
+        input_output=Int64(json_value(data, "input_output", 0)),
+        peak_rss=Int64(json_value(data, "peak_rss", 0)),
+        exitcode=UInt32(json_value(data, "exitcode", 0)),
+        log,
+        log_path=log_name === nothing ? missing : String(log_name),
+        infra=Bool(json_value(data, "infra", false)),
+        retries=Int(json_value(data, "retries", 0)),
+    )
+end
+
+function load_run_results(run_dir::AbstractString)
+    path = joinpath(run_dir, "run.json")
+    isfile(path) || throw(ArgumentError("run.json not found in $run_dir"))
+    data = JSON3.read(read(path, String))
+    results = Dict{String,Result}()
+    for entry in data["results"]
+        result = result_from_dict(entry, run_dir)
+        results[result.package] = result
+    end
+    return results
+end
+
 function write_json(path::AbstractString, value)
     mkpath(dirname(path))
     open(path, "w") do io

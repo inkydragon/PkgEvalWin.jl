@@ -8,7 +8,9 @@ status is `:fail` (never crashes or kills) with a fresh job directory.
 """
 function evaluate(config::WinConfiguration, packages::Vector{Package};
                   jobs::Integer=effective_jobs(config), retry::Integer=0,
-                  run_dir::Union{Nothing,String}=nothing)
+                  run_dir::Union{Nothing,String}=nothing,
+                  resume_dir::Union{Nothing,String}=nothing,
+                  retry_failed::Bool=false)
     validate_config(config)
     isempty(packages) && throw(ArgumentError("no packages requested"))
     jobs > 0 || throw(ArgumentError("jobs must be positive"))
@@ -16,14 +18,22 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
 
     julia = resolve_julia(config)
     started_at = now()
-    run_dir = run_dir === nothing ? joinpath(abspath(config.root), "runs", new_run_id()) :
-                                    abspath(run_dir)
+    previous = Dict{String,Result}()
+    if resume_dir !== nothing
+        run_dir = abspath(resume_dir)
+        isdir(run_dir) || throw(ArgumentError("run directory not found: $run_dir"))
+        plan_path = joinpath(run_dir, "plan.json")
+        isfile(plan_path) || throw(ArgumentError("plan.json not found in $run_dir"))
+        previous = load_run_results(run_dir)
+    else
+        run_dir = run_dir === nothing ? joinpath(abspath(config.root), "runs", new_run_id()) :
+                                        abspath(run_dir)
+        plan_path = joinpath(run_dir, "plan.json")
+        plan_packages(config, packages; plan_path)
+    end
     mkpath(joinpath(run_dir, "jobs"))
     mkpath(joinpath(run_dir, "logs"))
     mkpath(joinpath(run_dir, "results"))
-
-    plan_path = joinpath(run_dir, "plan.json")
-    plan_packages(config, packages; plan_path)
 
     results = Vector{Result}(undef, length(packages))
     print_lock = ReentrantLock()
@@ -70,9 +80,22 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
         end
     end
 
-    run_indices(eachindex(packages), 1)
+    pending = trues(length(packages))
+    if !isempty(previous)
+        for (i, pkg) in enumerate(packages)
+            prev = get(previous, pkg.name, nothing)
+            prev === nothing && continue
+            if !retry_failed || prev.status in (:test, :load)
+                results[i] = prev
+                pending[i] = false
+            end
+        end
+    end
+
+    run_indices(findall(pending), 1)
     for attempt in 2:(retry + 1)
-        failed = findall(r -> !r.infra && r.status == :fail, results)
+        failed = findall(i -> pending[i] && !results[i].infra && results[i].status == :fail,
+                         eachindex(results))
         isempty(failed) && break
         @warn "retrying failed package(s)" count=length(failed) attempt
         run_indices(failed, attempt)

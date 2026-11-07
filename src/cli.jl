@@ -8,6 +8,7 @@ Usage:
   pkgeval-win run     (--package NAME[@VER] | --packages-file FILE | --path DIR | --plan PLAN)
                       [--julia SPEC] [--root DIR] [--jobs N] [--time-limit 30m]
                       [--memory 8GiB] [--retry N] [--goal test|load] [--keep] [--json]
+  pkgeval-win run     --resume RUN_DIR [--retry-failed] [--jobs N]
   pkgeval-win collect --run DIR [--only failed]
 
 Options:
@@ -20,6 +21,8 @@ Options:
   --time-limit 30m           per-package wall clock
   --memory 8GiB              per-package memory budget
   --retry N                  re-run packages that finish with :fail (default 0)
+  --resume RUN_DIR           continue an interrupted run; skip completed packages
+  --retry-failed             with --resume, also rerun non-passing packages
   --goal test|load           default test; load skips Pkg.test
   --json                     machine-readable doctor/plan output
   --keep                     keep job directories for debugging
@@ -28,8 +31,8 @@ end
 
 const VALUE_OPTIONS = Set(["julia", "package", "packages-file", "path", "rev", "url",
                            "root", "jobs", "time-limit", "memory", "retry", "goal",
-                           "threads", "name", "plan", "run", "only", "out"])
-const FLAG_OPTIONS = Set(["json", "keep", "help", "skip-known-bad"])
+                           "threads", "name", "plan", "resume", "run", "only", "out"])
+const FLAG_OPTIONS = Set(["json", "keep", "help", "skip-known-bad", "retry-failed"])
 
 function parse_cli(args::Vector{String})
     opts = Dict{String,Vector{String}}()
@@ -126,6 +129,10 @@ function build_packages(opts)
     if haskey(opts, "plan")
         append!(packages, packages_from_plan(last(opts["plan"])))
     end
+    if haskey(opts, "resume")
+        resume_dir = last(opts["resume"])
+        append!(packages, packages_from_plan(joinpath(resume_dir, "plan.json")))
+    end
     isempty(packages) && throw(ArgumentError("no packages requested; use --package/--packages-file/--path/--plan"))
     seen = Set{String}()
     for pkg in packages
@@ -185,7 +192,9 @@ function cmd_run(opts, flags)
     config = config_from_opts(opts, flags)
     packages = build_packages(opts)
     retry = something(tryparse(Int, something(opt(opts, "retry", nothing), "0")), 0)
-    report = evaluate(config, packages; retry)
+    resume_dir = opt(opts, "resume", nothing)
+    report = evaluate(config, packages; retry,
+                      resume_dir, retry_failed=("retry-failed" in flags))
     if "json" in flags
         print(read(joinpath(report.run_dir, "run.json"), String))
     else

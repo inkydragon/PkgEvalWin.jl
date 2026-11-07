@@ -2,7 +2,7 @@
 
 在 Windows 上运行 PkgEval 风格包评测的独立实现。目标宿主是开发者 Windows 机器；包集合由用户手动提供；结果面向开发者阅读。
 
-**状态**：M1 可运行切片 + M2 Job Object 后端已实现（plan / run / 并发 / `--retry` / summary / doctor）。`--resume`、差分、容器尚未实现。
+**状态**：M1 可运行切片 + M2 Job Object 后端已实现（plan / run / 并发 / `--retry` / `--resume` / summary / doctor）。差分、容器尚未实现。
 
 - [架构设计（中文）](DESIGN.md)
 - [实现计划](PLAN.md)
@@ -45,7 +45,7 @@ julia --project bin/pkgeval-win.jl run --plan .pkgevalwin/plans/<plan>.json
 - `plan` 不解析 registry 最新版本；实际版本在 run 后记录，`resolved=false`。
 - 默认每作业全新 depot；首次运行需要下载 registry，之后复用 `root/cache/depot`。
 - 不包含 TestEnv；`Pkg.test` 的预编译时间计入测试时长。
-- 还没有 `--resume`；`input_output` 目前为 0（Job Object 的 `IoInfo` 在 Windows 上不可用），后续用进程树 I/O 补齐。
+- `input_output` 目前为 0（Job Object 的 `IoInfo` 在 Windows 上不可用），后续用进程树 I/O 补齐。
 - 容器、差分、DataFrame/Nanosoldier 集成、agent skill 都是后续工作。
 
-Windows 测试方法见 [`docs/windows-testing.md`](docs/windows-testing.md)；已在 Windows 11 + Julia 1.10.13/1.11.2/1.13.3 上跑通 42 个测试。
+Windows 测试方法见 [`docs/windows-testing.md`](docs/windows-testing.md)；已在 Windows 11 + Julia 1.10.13/1.11.2/1.13.3 上跑通 44 个测试。
