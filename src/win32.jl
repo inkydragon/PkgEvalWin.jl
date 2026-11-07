@@ -367,5 +367,11 @@ function run_jobobject(julia_path::AbstractString, runner::AbstractString,
         close_handle(process)
         close_handle(thread)
         close_job(job)
+        # cmd may briefly keep the batch file open; do not let a temp-dir
+        # cleanup race with that.
+        try
+            rm(bat; force=true)
+        catch
+        end
     end
 end

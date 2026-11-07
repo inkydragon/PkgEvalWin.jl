@@ -74,6 +74,13 @@ Resolve `config.julia` to a concrete executable.  v1 supports:
 Remote release/nightly/PR downloads are a later milestone; the error message
 tells the user to pass a local path or use juliaup.
 """
+function julia_share_depots(julia::JuliaInstall)
+    install = dirname(dirname(julia.path))
+    return [candidate for candidate in (joinpath(install, "share", "julia"),
+                                        joinpath(install, "local", "share", "julia"))
+            if isdir(candidate)]
+end
+
 function resolve_julia(config::WinConfiguration)
     spec = strip(config.julia)
     path = if spec == "current"

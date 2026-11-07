@@ -10,7 +10,7 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
                   jobs::Integer=effective_jobs(config), retry::Integer=0,
                   run_dir::Union{Nothing,String}=nothing,
                   resume_dir::Union{Nothing,String}=nothing,
-                  retry_failed::Bool=false)
+                  retry_failed::Bool=false, resolve_versions::Bool=true)
     validate_config(config)
     isempty(packages) && throw(ArgumentError("no packages requested"))
     jobs > 0 || throw(ArgumentError("jobs must be positive"))
@@ -25,11 +25,20 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
         plan_path = joinpath(run_dir, "plan.json")
         isfile(plan_path) || throw(ArgumentError("plan.json not found in $run_dir"))
         previous = load_run_results(run_dir)
+        registry_commit_value = registry_commit(config)
+        fingerprint = host_fingerprint(config, julia, registry_commit_value)
     else
         run_dir = run_dir === nothing ? joinpath(abspath(config.root), "runs", new_run_id()) :
                                         abspath(run_dir)
         plan_path = joinpath(run_dir, "plan.json")
-        plan_packages(config, packages; plan_path)
+        plan = plan_packages(config, packages; plan_path, resolve=resolve_versions)
+        for entry in plan.packages
+            entry.error === nothing ||
+                @warn "could not resolve package version" package=entry.package.name error=entry.error
+        end
+        packages = [entry.package for entry in plan.packages]
+        fingerprint = plan.fingerprint
+        registry_commit_value = plan.registry_commit
     end
     mkpath(joinpath(run_dir, "jobs"))
     mkpath(joinpath(run_dir, "logs"))
@@ -38,14 +47,14 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
     results = Vector{Result}(undef, length(packages))
     print_lock = ReentrantLock()
 
-    function run_one(i::Int, attempt::Int)
+    function run_one(i::Int, attempt::Int, slot::Union{Nothing,Int})
         pkg = packages[i]
         lock(print_lock) do
             println(stderr, "[", i, "/", length(packages), "] ", pkg.name,
                     attempt == 1 ? " ..." : " retry ...")
         end
         result = try
-            run_job(config, pkg, run_dir, julia; attempt)
+            run_job(config, pkg, run_dir, julia; attempt, slot)
         catch err
             log = "job failed to execute: $(sprint(showerror, err))\n"
             Result(; configuration=config.name, package=pkg.name,
@@ -63,8 +72,9 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
         isempty(indices) && return
         nworkers = min(Int(jobs), length(indices))
         if nworkers == 1
+            slot = config.cache_mode == :slot ? 1 : nothing
             for i in indices
-                run_one(Int(i), attempt)
+                run_one(Int(i), attempt, slot)
             end
         else
             queue = Channel{Int}(length(indices))
@@ -72,9 +82,11 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
                 put!(queue, Int(i))
             end
             close(queue)
-            @sync for _ in 1:nworkers
-                @async for i in queue
-                    run_one(i, attempt)
+            @sync for worker in 1:nworkers
+                let slot_value = config.cache_mode == :slot ? worker : nothing
+                    @async for i in queue
+                        run_one(i, attempt, slot_value)
+                    end
                 end
             end
         end
@@ -104,7 +116,8 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
     finished_at = now()
     summary_path = joinpath(run_dir, "summary.md")
     report = RunReport(; run_dir, summary_path, plan_path, packages, results,
-                       started_at, finished_at, config, julia)
+                       started_at, finished_at, config, julia, fingerprint,
+                       registry_commit=registry_commit_value)
     write_summary(report)
     write_run_json(report)
     return report

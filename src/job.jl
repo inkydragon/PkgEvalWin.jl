@@ -26,6 +26,8 @@ Base.@kwdef struct RunReport
     finished_at::DateTime
     config::WinConfiguration
     julia::JuliaInstall
+    fingerprint::String
+    registry_commit::Union{Nothing,String}
 end
 
 function status_message(status::Symbol)
@@ -92,8 +94,11 @@ Build a clean environment for the job.  The important part is that the
 developer's global depot/startup settings do not leak in: the job gets its own
 depot, home, temp and AppData directories.
 """
-function job_env(config::WinConfiguration, job_dir::AbstractString, julia::JuliaInstall)
-    depot = joinpath(job_dir, "depot")
+function job_env(config::WinConfiguration, job_dir::AbstractString, julia::JuliaInstall;
+                slot::Union{Nothing,Int}=nothing)
+    depot = config.cache_mode == :slot && slot !== nothing ?
+            joinpath(abspath(config.root), "slots", string(slot), "depot") :
+            joinpath(job_dir, "depot")
     home = joinpath(job_dir, "home")
     tmp = joinpath(job_dir, "tmp")
     appdata = joinpath(home, "AppData", "Roaming")
@@ -124,11 +129,7 @@ function job_env(config::WinConfiguration, job_dir::AbstractString, julia::Julia
     # Keep the Julia installation's share depots (stdlib sources and their
     # pkgimages) on the load path.  Without them a fresh job depot forces Pkg
     # to precompile stdlibs such as Pkg/Test for every single package.
-    install = dirname(dirname(julia.path))
-    for candidate in (joinpath(install, "share", "julia"),
-                      joinpath(install, "local", "share", "julia"))
-        isdir(candidate) && push!(depots, candidate)
-    end
+    append!(depots, julia_share_depots(julia))
 
     env["JULIA_DEPOT_PATH"] = join(depots, Sys.iswindows() ? ";" : ":")
     env["JULIA_PKG_PRECOMPILE_AUTO"] = "0"
@@ -193,8 +194,8 @@ end
 
 const registry_lock = ReentrantLock()
 
-function capture_registry(job_dir::AbstractString, root::AbstractString)
-    src = joinpath(job_dir, "depot", "registries")
+function capture_registry(depot::AbstractString, root::AbstractString)
+    src = joinpath(depot, "registries")
     isdir(src) || return nothing
     dst = joinpath(abspath(root), "cache", "depot", "registries")
     lock(registry_lock) do
@@ -293,7 +294,8 @@ end
 Run one package in a fresh job directory and classify the outcome.
 """
 function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString,
-                 julia::JuliaInstall; plan_entry=nothing, attempt::Int=1)
+                 julia::JuliaInstall; plan_entry=nothing, attempt::Int=1,
+                 slot::Union{Nothing,Int}=nothing)
     job_id = safe_name(pkg.name) * "-" * randstring(6)
     job_dir = joinpath(run_dir, "jobs", job_id)
     output_dir = joinpath(job_dir, "output")
@@ -308,7 +310,10 @@ function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString
     log_name = safe_name(pkg.name) * "-" * job_id * ".log"
     log_path = joinpath(run_dir, "logs", log_name)
     mkpath(dirname(log_path))
-    env = job_env(config, job_dir, julia)
+    env = job_env(config, job_dir, julia; slot)
+    depot = config.cache_mode == :slot && slot !== nothing ?
+            joinpath(abspath(config.root), "slots", string(slot), "depot") :
+            joinpath(job_dir, "depot")
 
     process = try
         if config.backend == :jobobject
@@ -379,7 +384,7 @@ function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString
                     log, log_path=log_name, infra, retries=attempt - 1)
 
     write_json(joinpath(job_dir, "result.json"), result_dict(result))
-    capture_registry(job_dir, config.root)
+    capture_registry(depot, config.root)
 
     if !config.keep_workdir
         try

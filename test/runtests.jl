@@ -93,4 +93,50 @@ end
     end
 end
 
+@testset "plan and environment isolation" begin
+    mktempdir() do root
+        config = WinConfiguration(; julia="current", root, jobs=1)
+        julia = PkgEvalWin.resolve_julia(config)
+        pkg = package_from_path(joinpath(FIXTURES, "HelloPkg"))
+        plan_path = joinpath(root, "plan.json")
+        plan = PkgEvalWin.plan_packages(config, [pkg]; plan_path, resolve=false)
+        @test !isempty(plan.fingerprint)
+        @test plan.registry_commit === nothing
+        @test isfile(plan_path)
+
+        jobdir = joinpath(root, "job")
+        mkpath(jobdir)
+        withenv("JULIA_PROJECT" => "C:\\global-project",
+                "JULIA_LOAD_PATH" => "@",
+                "JULIA_DEPOT_PATH" => "C:\\global-depot") do
+            env = PkgEvalWin.job_env(config, jobdir, julia)
+            @test startswith(env["JULIA_DEPOT_PATH"], joinpath(jobdir, "depot"))
+            @test !occursin("global-depot", env["JULIA_DEPOT_PATH"])
+            @test !haskey(env, "JULIA_PROJECT")
+            @test env["HOME"] == joinpath(jobdir, "home")
+        end
+
+        fake_global = mktempdir()
+        try
+            withenv("JULIA_DEPOT_PATH" => fake_global,
+                    "JULIA_PROJECT" => joinpath(root, "global-project")) do
+                report = evaluate(config, [pkg]; jobs=1)
+                @test report.results[1].status == :test
+            end
+            @test isempty(readdir(fake_global))
+        finally
+            rm(fake_global; recursive=true, force=true)
+        end
+    end
+end
+
+@testset "slot cache" begin
+    mktempdir() do root
+        config = WinConfiguration(; julia="current", root, jobs=1, cache_mode=:slot)
+        report = evaluate(config, [package_from_path(joinpath(FIXTURES, "HelloPkg"))]; jobs=1)
+        @test report.results[1].status == :test
+        @test isdir(joinpath(root, "slots", "1", "depot"))
+    end
+end
+
 include("windows.jl")

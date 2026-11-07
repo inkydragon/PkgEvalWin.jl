@@ -2,7 +2,7 @@
 
 在 Windows 上运行 PkgEval 风格包评测的独立实现。目标宿主是开发者 Windows 机器；包集合由用户手动提供；结果面向开发者阅读。
 
-**状态**：M1 可运行切片 + M2 Job Object 后端已实现（plan / run / 并发 / `--retry` / `--resume` / summary / doctor）。差分、容器尚未实现。
+**状态**：M1 + M2 已完成；M3 的精确 plan / fingerprint / `--cache` / 环境隔离已实现。完整依赖求解、缓存校验、差分、容器尚未实现。
 
 - [架构设计（中文）](DESIGN.md)
 - [实现计划](PLAN.md)
@@ -34,8 +34,8 @@ julia --project bin/pkgeval-win.jl run --plan .pkgevalwin/plans/<plan>.json
 ## 当前能力
 
 - `doctor`：操作系统、Julia、root、路径长度、资源、继承的 `JULIA_*` 检查；
-- `plan`：解析 `--package` / `--packages-file` / `--path`，写 `plan.json`；
-- `run`：每作业独立 depot/home/tmp，`Pkg.add` 或 `Pkg.develop` → `Pkg.test`；Windows 默认 Job Object（内存/进程数/整棵进程树/超时/日志/非活动），`--jobs` 并发、`--retry N`；失败分类和 `summary.md`；
+- `plan`：解析 `--package` / `--packages-file` / `--path`，从 registry 解析精确版本，写含 `registry_commit`/`host_fingerprint` 的 `plan.json`；`--no-resolve` 可离线跳过；
+- `run`：每作业独立 depot/home/tmp，`Pkg.add` 或 `Pkg.develop` → `Pkg.test`；Windows 默认 Job Object（内存/进程数/整棵进程树/超时/日志/非活动），`--jobs` 并发、`--retry N`、`--resume`、`--cache`；失败分类和 `summary.md`；
 - `collect`：从 run 目录读取失败包和日志尾部；
 - fixture：Hello/Fail/NoTests，覆盖 pass/fail/load。
 
@@ -46,6 +46,8 @@ julia --project bin/pkgeval-win.jl run --plan .pkgevalwin/plans/<plan>.json
 - 默认每作业全新 depot；首次运行需要下载 registry，之后复用 `root/cache/depot`。
 - 不包含 TestEnv；`Pkg.test` 的预编译时间计入测试时长。
 - `input_output` 目前为 0（Job Object 的 `IoInfo` 在 Windows 上不可用），后续用进程树 I/O 补齐。
+- `plan` 的版本是“registry 中与当前 Julia 兼容的最新非 yanked 版本”，不是完整依赖求解；复杂包可能仍需在 run 时由 Pkg 重新求解。
+- `--cache` 目前是 slot depot 复用 + `--clean-cache` 复位，尚未做内容哈希校验/自动淘汰。
 - 容器、差分、DataFrame/Nanosoldier 集成、agent skill 都是后续工作。
 
-Windows 测试方法见 [`docs/windows-testing.md`](docs/windows-testing.md)；已在 Windows 11 + Julia 1.10.13/1.11.2/1.13.3 上跑通 44 个测试。
+Windows 测试方法见 [`docs/windows-testing.md`](docs/windows-testing.md)；已在 Windows 11 + Julia 1.10.13/1.11.2/1.13.3 上跑通 55 个测试。

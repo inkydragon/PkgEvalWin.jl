@@ -1,7 +1,7 @@
 # PkgEvalWin.jl 实现计划
 
 > 依据：[`DESIGN.md`](DESIGN.md) v0.2（开发机、手动包列表、summary 优先、污染控制 + 可复现性）。
-> 状态：M1 + M2 Job Object/并发/retry/resume 已实现；Windows 实机测试通过（2026-11-07）。本文件是执行清单，设计背景以 DESIGN.md 为准。
+> 状态：M1 + M2 已完成；M3 的精确 plan/fingerprint/`--cache`/环境隔离已实现，缓存校验与完整依赖求解待做。Windows 实机测试通过（2026-11-07）。
 
 ## 0. 原则
 
@@ -96,12 +96,23 @@ FailPkg + --retry 1: 执行两次，结果 retries=1
 `input_output` 仍为 0：Windows Job Object 的 `IoInfo` 是保留字段，后续用
 `GetProcessIoCounters` + 进程树遍历补齐。
 
-## 3. M3：可复现与缓存（后续）
+## 3. M3：可复现与缓存（主体已实现）
 
-- [ ] `plan` 解析精确版本（registry），`run --plan` 钉定
-- [ ] 记录 Julia commit、registry commit、host fingerprint
-- [ ] `--cache` slot depot、缓存校验/清理
-- [ ] 全局环境隔离测试（跑前跑后 `~/.julia` 无变化）
+- [x] `plan` 解析精确版本（registry 中与当前 Julia 兼容的最新非 yanked 版本）
+- [x] 记录 Julia commit、registry commit、host fingerprint（plan/run/summary）
+- [x] `--cache` slot depot（`--clean-cache` 复位）
+- [x] 全局环境隔离测试（`JULIA_*`/HOME/TMP 不泄漏，`~/.julia` 无新增）
+- [ ] 完整依赖求解（当前只按 Julia compat 过滤；复杂包可能仍需 Pkg resolver）
+- [ ] 缓存内容哈希校验/自动清理（目前是显式 `--clean-cache`）
+
+### 3.1 M3 验收结果
+
+```text
+Linux + Windows：Pkg.test() 55 passed（Windows 1.13.3）
+plan --package Example -> 0.5.5，plan.json 含 registry_commit/host_fingerprint
+run --cache 第二次 -> 4.6s（首次 16.9s）
+全局 depot 隔离测试通过
+```
 
 ## 4. 后续（非 v1 必需）
 

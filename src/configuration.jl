@@ -78,8 +78,8 @@ function validate_config(config::WinConfiguration)
         throw(ArgumentError("unsupported backend $(config.backend); expected :local or :jobobject"))
     config.backend == :jobobject && !Sys.iswindows() &&
         throw(ArgumentError("the :jobobject backend is only available on Windows"))
-    config.cache_mode in (:fresh,) ||
-        throw(ArgumentError("cache_mode $(config.cache_mode) is not implemented yet; v1 supports :fresh"))
+    config.cache_mode in (:fresh, :slot) ||
+        throw(ArgumentError("unsupported cache_mode $(config.cache_mode); expected :fresh or :slot"))
     config.arch == string(Sys.ARCH) ||
         throw(ArgumentError("target architecture $(config.arch) is not supported on $(Sys.MACHINE)"))
     config.time_limit > 0 || throw(ArgumentError("time_limit must be positive"))

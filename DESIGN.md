@@ -4,7 +4,7 @@
 > 日期：2026-11-06  
 > 参考基线：本地 `~/jl/PkgEval.jl`（master `ee0b6e83`，含 i686 支持）  
 > 关联讨论：[JuliaCI/PkgEval.jl#326 — Discussing a Windows backend for PkgEval](https://github.com/JuliaCI/PkgEval.jl/issues/326)  
-> 实现状态：M1 + M2（local/Job Object backend、plan/run/summary/doctor、并发）已落地，见 [`PLAN.md`](PLAN.md)。
+> 实现状态：M1 + M2 + M3（精确 plan/fingerprint、local/Job Object、并发/retry/resume、`--cache`）已落地，见 [`PLAN.md`](PLAN.md)。
 
 ## 设计输入（已确认）
 
@@ -564,8 +564,8 @@ Quoted path="C:\work\My Pkg"
 
 #### 6.3.2 解析与钉定
 
-- `plan` 先解析每个条目：UUID、可用版本、依赖、平台兼容性；输出 `plan.json`（含解析后的精确版本、registry commit、Julia commit）。
-- `run` 默认使用 `plan.json` 里的精确版本；`--latest` 才重新解析。这样“同一条命令跑两次”不会因为 registry 更新而悄悄换版本。
+- `plan` 解析每个条目：UUID、可用版本、Julia 兼容性；输出 `plan.json`（含精确版本、registry commit、Julia commit、host fingerprint）。当前只按 registry 的 Julia compat 过滤，不做完整依赖求解。
+- `run --plan` 使用 `plan.json` 里的精确版本；重新执行 `plan` 才会重新解析。这样“同一条命令跑两次”不会因为 registry 更新而悄悄换版本。
 
 `plan.json` 示例：
 
@@ -637,7 +637,7 @@ Quoted path="C:\work\My Pkg"
 | 级别 | depot 布局 | 隔离 | 复用 | 适用阶段 |
 |---|---|---|---|---|
 | L0 `:fresh` | `jobs/<id>/depot` 全新 | 最强（作业间无共享可写状态） | 仅共享只读 registry/artifacts | **v1 默认**，污染控制优先 |
-| L1 `:slot` | `slots/<n>/depot` 跨作业保留 | 中（同槽位串行复用） | 包、artifact、compiled 随槽位变热 | `--cache` 显式启用（M3 之后） |
+| L1 `:slot` | `slots/<n>/depot` 跨作业保留 | 中（同槽位串行复用） | 包、artifact、compiled 随槽位变热 | `--cache` 显式启用（M3） |
 | L2 `:shared` | `jobs/<id>/depot` + `shared/depot` 只读 | 强（共享层只读） | 跨槽位共享 | 未来 CI/农场；需要提升与门禁 |
 
 **为什么 L1 的稳定路径重要**：pkgimage/`.ji` 缓存里可能记录源文件路径；不同作业的 depot 根路径不同会让缓存失效或触发重编译。`slots/<n>/depot` 在槽位生命周期内路径不变，规避了这个问题。容器后端则使用固定的容器内路径，天然稳定。

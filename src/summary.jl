@@ -80,7 +80,10 @@ function write_summary(report::RunReport)
         println(io, "- Host: `", Sys.MACHINE, "` / `", Sys.KERNEL, "` / ",
                 Base.format_bytes(Int64(Sys.total_memory())), " RAM")
         println(io, "- Backend: `", report.config.backend, "`")
+        println(io, "- Cache: `", report.config.cache_mode, "`")
         println(io, "- Root: `", report.config.root, "`")
+        println(io, "- Host fingerprint: `", report.fingerprint, "`")
+        println(io, "- Registry commit: `", something(report.registry_commit, "unknown"), "`")
         println(io, "- Started: ", report.started_at, " · Finished: ", report.finished_at)
         println(io)
         println(io, "## Result")
@@ -139,12 +142,15 @@ function write_run_json(report::RunReport)
         "started_at" => string(report.started_at),
         "finished_at" => string(report.finished_at),
         "backend" => string(report.config.backend),
+        "cache_mode" => string(report.config.cache_mode),
         "root" => report.config.root,
         "julia" => Dict{String,Any}(
             "spec" => report.julia.spec,
             "version" => string(report.julia.version),
             "commit" => report.julia.commit,
             "arch" => report.julia.arch),
+        "host_fingerprint" => report.fingerprint,
+        "registry_commit" => report.registry_commit,
         "packages" => package_dict.(report.packages),
         "results" => result_dict.(report.results),
         "counts" => Dict{String,Any}(

@@ -31,7 +31,7 @@ The suite covers:
 
 `Pkg.test` on Windows uses the `:jobobject` backend by default; on Linux it
 uses `:local`. Locally verified on Windows 11 with Julia 1.10.13, 1.11.2 and
-1.13.3 (42 tests each). The same code is exercised by the GitHub Actions matrix
+1.13.3 (55 tests each). The same code is exercised by the GitHub Actions matrix
 in `.github/workflows/test.yml` (`windows-latest` and `ubuntu-latest`, Julia
 1.10 and 1.12).
 
