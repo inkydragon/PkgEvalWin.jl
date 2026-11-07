@@ -1,7 +1,7 @@
 # PkgEvalWin.jl 实现计划
 
 > 依据：[`DESIGN.md`](DESIGN.md) v0.2（开发机、手动包列表、summary 优先、污染控制 + 可复现性）。
-> 状态：M1–M3 主体完成（精确 plan/fingerprint/`--cache`/缓存维护/10×4 soak）。完整依赖求解与缓存内容哈希待做。
+> 状态：M1–M3 主体完成，差分模式已实现（精确 plan/fingerprint/`--cache`/缓存维护/10×4 soak/diff）。完整依赖求解与缓存内容哈希待做。
 
 ## 0. 原则
 
@@ -120,17 +120,34 @@ run --cache 第二次 -> 4.6s（首次 16.9s）
 全局 depot 隔离测试通过
 ```
 
-## 4. 后续（非 v1 必需）
+## 4. 差分模式（已实现）
 
-- [ ] `diff`（baseline/candidate）
+- [x] `PkgEvalWin.diff` / `pkgeval-win diff`
+- [x] baseline 先运行并解析版本，candidate 使用同一组精确版本
+- [x] classification：regression / new_skip / fixed / still_failing / unchanged / version_changed / infra
+- [x] `diff.md` + `diff.json` + 退出码（0 无回归、1 有回归、2 infra）
+- [x] 回归详情含 baseline/candidate 日志尾部
+- [x] `--baseline-run RUN_DIR` 复用已完成的 baseline（手动指定）
+
+### 4.1 验收
+
+```text
+Linux：62 tests passed
+Windows 1.13.3：68 tests passed
+ConditionalPkg：baseline PASS -> candidate FAIL/test_failures，分类 regression，exit=1
+同配置 diff -> unchanged，exit=0
+```
+
+## 5. 后续（非 v1 必需）
+
 - [ ] 容器后端
 - [ ] `to_dataframe` / PkgEval 兼容视图
 - [ ] agent skill（`skills/pkgeval-win/SKILL.md`）
 - [ ] 全 registry / CI 农场
 
-## 5. 已知取舍
+## 6. 已知取舍
 
-- `plan` 先记录请求的 spec；精确版本在 `run` 后从 `Pkg.dependencies()` 读回，`plan.json` 标 `resolved=false`；M3 再做真正的解析钉定。
+- `plan` 现在解析 registry 精确版本；但只按 Julia compat 过滤，不做完整依赖求解，复杂包仍可能由 Pkg 在 run 时重新求解。
 - `--julia <version>` 先查 juliaup 安装目录；找不到就报错并提示用 `current`/本地路径；不自动下载（避免 M1 引入安装器）。
 - `:local` 只用 `kill(proc)`，不保证子树；Windows 的 `:jobobject` 用 `TerminateJobObject` 覆盖整棵树。
 - 不引入 TestEnv：直接 `Pkg.test`，预编译时间计入测试。

@@ -155,4 +155,5 @@ end
     end
 end
 
+include("diff.jl")
 include("windows.jl")

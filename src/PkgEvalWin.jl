@@ -19,6 +19,7 @@ include("plan.jl")
 include("cache.jl")
 include("summary.jl")
 include("evaluate.jl")
+include("diff.jl")
 include("doctor.jl")
 include("cli.jl")
 
@@ -26,6 +27,6 @@ export WinConfiguration, Package, Plan, Result, RunReport,
        effective_memory_limit, effective_jobs, validate_config,
        parse_package_spec, packages_from_file, package_from_path,
        plan_packages, print_plan, evaluate, evaluate_job,
-       doctor, main
+       doctor, DiffReport, diff_exitcode, print_diff_summary, main
 
 end # module

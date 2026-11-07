@@ -12,6 +12,10 @@ Usage:
   pkgeval-win run     --resume RUN_DIR [--retry-failed] [--jobs N]
   pkgeval-win collect --run DIR [--only failed]
   pkgeval-win cache   [--clean] [--all] [--json]
+  pkgeval-win diff    --baseline SPEC --candidate SPEC
+                      (--package NAME[@VER] | --packages-file FILE | --path DIR)
+                      [--jobs N] [--retry N] [--cache]
+  pkgeval-win diff    --baseline-run RUN_DIR --candidate SPEC
 
 Options:
   --package NAME[@VERSION]   repeatable; also accepts rev=/url= key=value
@@ -29,6 +33,9 @@ Options:
   --clean-cache              remove the slot depots before running
   --no-resolve               skip registry version resolution
   --min-free-gb N            clean slot depots below this free-space floor (default 2)
+  --baseline SPEC            diff: baseline Julia (e.g. 1.12.7)
+  --candidate SPEC           diff: candidate Julia (e.g. pr123)
+  --baseline-run RUN_DIR     diff: reuse a completed baseline run
   --goal test|load           default test; load skips Pkg.test
   --json                     machine-readable doctor/plan output
   --keep                     keep job directories for debugging
@@ -38,7 +45,7 @@ end
 const VALUE_OPTIONS = Set(["julia", "package", "packages-file", "path", "rev", "url",
                            "root", "jobs", "time-limit", "memory", "retry", "goal",
                            "threads", "name", "plan", "resume", "run", "only", "out",
-                           "min-free-gb"])
+                           "min-free-gb", "baseline", "candidate", "baseline-run"])
 const FLAG_OPTIONS = Set(["json", "keep", "help", "skip-known-bad", "retry-failed",
                           "cache", "clean-cache", "no-resolve", "clean", "all"])
 
@@ -97,10 +104,10 @@ function parse_seconds(text::AbstractString)
     return value * factor
 end
 
-function config_from_opts(opts, flags)
+function config_from_opts(opts, flags; julia_override=nothing, name_override=nothing)
     return WinConfiguration(;
-        name=something(opt(opts, "name", nothing), "run"),
-        julia=something(opt(opts, "julia", nothing), "current"),
+        name=something(name_override, opt(opts, "name", nothing), "run"),
+        julia=something(julia_override, opt(opts, "julia", nothing), "current"),
         root=something(opt(opts, "root", nothing), joinpath(homedir(), ".pkgevalwin")),
         jobs=something(tryparse(Int, something(opt(opts, "jobs", nothing), "0")), 0),
         threads=something(tryparse(Int, something(opt(opts, "threads", nothing), "1")), 1),
@@ -240,6 +247,29 @@ function cmd_collect(opts, flags)
     return 0
 end
 
+function cmd_diff(opts, flags)
+    baseline_spec = opt(opts, "baseline", nothing)
+    candidate_spec = opt(opts, "candidate", nothing)
+    baseline_run = opt(opts, "baseline-run", nothing)
+    candidate_spec === nothing && throw(ArgumentError("diff requires --candidate"))
+    baseline_spec === nothing && baseline_run === nothing &&
+        throw(ArgumentError("diff requires --baseline or --baseline-run"))
+    baseline = config_from_opts(opts, flags;
+        julia_override=something(baseline_spec, "current"), name_override="baseline")
+    candidate = config_from_opts(opts, flags; julia_override=candidate_spec, name_override="candidate")
+    packages = baseline_run === nothing ? build_packages(opts) :
+               packages_from_plan(joinpath(baseline_run, "plan.json"))
+    retry = something(tryparse(Int, something(opt(opts, "retry", nothing), "0")), 0)
+    report = diff(baseline, candidate, packages;
+                  jobs=effective_jobs(baseline), retry, baseline_run)
+    if "json" in flags
+        print(read(report.json_path, String))
+    else
+        print_diff_summary(report)
+    end
+    return diff_exitcode(report)
+end
+
 function cmd_cache(opts, flags)
     config = config_from_opts(opts, flags)
     if "clean" in flags
@@ -271,6 +301,7 @@ function main(args::Vector{String}=ARGS)
         command == "run" && return cmd_run(opts, flags)
         command == "collect" && return cmd_collect(opts, flags)
         command == "cache" && return cmd_cache(opts, flags)
+        command == "diff" && return cmd_diff(opts, flags)
         throw(ArgumentError("unknown command $(repr(command))"))
     catch err
         println(stderr, "pkgeval-win: ", sprint(showerror, err))

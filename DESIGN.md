@@ -4,7 +4,7 @@
 > 日期：2026-11-06  
 > 参考基线：本地 `~/jl/PkgEval.jl`（master `ee0b6e83`，含 i686 支持）  
 > 关联讨论：[JuliaCI/PkgEval.jl#326 — Discussing a Windows backend for PkgEval](https://github.com/JuliaCI/PkgEval.jl/issues/326)  
-> 实现状态：M1 + M2 + M3（精确 plan/fingerprint、local/Job Object、并发/retry/resume、`--cache`）已落地，见 [`PLAN.md`](PLAN.md)。
+> 实现状态：M1–M3 + diff（精确 plan/fingerprint、local/Job Object、并发/retry/resume、`--cache`、baseline/candidate 差分）已落地，见 [`PLAN.md`](PLAN.md)。
 
 ## 设计输入（已确认）
 
@@ -1244,6 +1244,8 @@ pkgeval-win doctor  [--json]
 pkgeval-win plan    --julia <spec> (--package NAME | --packages-file FILE | --path DIR) [--json plan.json]
 pkgeval-win run     --plan plan.json [--jobs N] [--json] [--keep]
 pkgeval-win collect --run <run-dir> [--only failed] [--out logs/]
+pkgeval-win cache   [--clean] [--all] [--json]
+pkgeval-win diff    --baseline SPEC --candidate SPEC --packages-file FILE
 ```
 
 - `diff`（baseline/candidate）作为后续命令，不进入 v1 必需路径。
@@ -1295,7 +1297,7 @@ plan（解析手动包列表/版本钉定/依赖排序）
   → summary.md（主输出）+ 可选 run.json + 日志索引
 ```
 
-### 7.3 差分（后续可选）
+### 7.3 差分（已实现）
 
 ```
 diff --baseline release --candidate pr123 --packages packages.txt
@@ -1306,7 +1308,7 @@ diff --baseline release --candidate pr123 --packages packages.txt
   → summary.md：回归列表 + 日志尾部 + 复现命令
 ```
 
-差分的关键：**同一包版本**。如果 candidate 的 Julia 导致 resolver 选了不同版本，要显式记录并在报告中标注“版本变化”，不要把依赖升级误判为 PR 回归。该模式在 v1 之后实现；`plan`/`results` 的数据结构要为它留好字段。
+差分的关键：**同一包版本**。实现上先跑 baseline，再把 baseline 解析出的精确版本作为 candidate 的 pin；如果 candidate 仍解析到不同版本，报告标注 `version_changed`，不要把依赖升级误判为 PR 回归。`--baseline-run` 可以复用手动保留的 baseline 运行结果。
 
 ---
 
@@ -1329,6 +1331,8 @@ PkgEvalWin.jl/
 │  ├─ jobrunner.jl             # 单作业生命周期
 │  ├─ classifier.jl            # 退出码 + 日志 → status/reason/tags
 │  ├─ results.jl               # summary / JSON（DataFrame 后续）
+│  ├─ diff.jl                  # baseline/candidate 差分
+│  ├─ cache.jl                 # 缓存统计/校验/清理
 │  ├─ doctor.jl
 │  ├─ backends/
 │  │  ├─ abstract.jl

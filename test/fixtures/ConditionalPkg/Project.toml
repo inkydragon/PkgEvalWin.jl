@@ -1,0 +1,9 @@
+name = "ConditionalPkg"
+uuid = "6f1f3a4e-5b2c-4d8e-9f70-1a2b3c4d5e6f"
+version = "0.1.0"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]

@@ -27,11 +27,12 @@ The suite covers:
 - Windows-only Job Object supervisor tests:
   - timeout (`TerminateJobObject`);
   - log limit;
-  - inactivity detection.
+  - inactivity detection;
+- diff regression/unchanged classification (`ConditionalPkg` fixture).
 
 `Pkg.test` on Windows uses the `:jobobject` backend by default; on Linux it
 uses `:local`. Locally verified on Windows 11 with Julia 1.10.13, 1.11.2 and
-1.13.3 (60 tests each). The same code is exercised by the GitHub Actions matrix
+1.13.3 (68 tests each). The same code is exercised by the GitHub Actions matrix
 in `.github/workflows/test.yml` (`windows-latest` and `ubuntu-latest`, Julia
 1.10 and 1.12).
 
