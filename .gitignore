@@ -1,0 +1,24 @@
+# Julia / package build
+Manifest.toml
+*.jl.cov
+*.jl.*.cov
+*.jl.mem
+/docs/build/
+deps/deps.jl
+
+# Local test / dependency depots
+.deps/
+.julia-depot/
+.test-depot/
+
+# PkgEvalWin runs and scratch
+.pkgevalwin/
+runs/
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
