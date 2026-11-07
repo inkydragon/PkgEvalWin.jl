@@ -57,12 +57,12 @@ function write_summary(report::RunReport)
         println(io)
         println(io, "## Result")
         println(io)
-        println(io, "| Package | Version | Status | Reason | Time | Log |")
-        println(io, "|---|---|---|---|---|---|")
+        println(io, "| Package | Version | Status | Reason | Time | Log | Attempts |")
+        println(io, "|---|---|---|---|---|---|---|")
         for result in report.results
             log = result.log_path === missing ? "" : "[log](logs/" * String(result.log_path) * ")"
             println(io, "| ", result.package, " | ", version_label(result), " | ", status_label(result),
-                    " | ", reason_label(result), " | ", format_seconds(result.wall_duration), " | ", log, " |")
+                    " | ", reason_label(result), " | ", format_seconds(result.wall_duration), " | ", log, " | ", result.retries + 1, is_success(result) && result.retries > 0 ? " (passed after retry)" : "", " |")
         end
         println(io)
         println(io, "**", length(report.results), " packages: ", passed, " passed, ",
@@ -94,9 +94,12 @@ function write_summary(report::RunReport)
 
         println(io, "## Environment notes")
         println(io)
-        println(io, "- The job depot is isolated under the job directory; the global `~/.julia` was not used.")
+        println(io, "- Writable depots: ", report.config.cache_mode == :slot ? "per-worker slots; retries use fresh depots." : "fresh per attempt.")
+        println(io, "- The host global Julia depot is excluded; this is process/depot isolation, not a security sandbox.")
         println(io, "- Requested jobs: ", effective_jobs(report.config),
-                " (this slice runs packages sequentially).")
+                " concurrent workers.")
+        println(io, "- Memory and process limits: ", report.config.backend == :jobobject ? "enforced by Windows Job Objects." : "unavailable on the local backend.")
+        println(io, "- Memory accounting is peak Job memory, not RSS; unavailable I/O metrics are missing.")
         println(io, "- Effective memory limit: ", Base.format_bytes(effective_memory_limit(report.config)))
         println(io)
     end
@@ -106,7 +109,7 @@ end
 function write_run_json(report::RunReport)
     path = joinpath(report.run_dir, "run.json")
     data = Dict{String,Any}(
-        "schema" => "pkgeval-win-run/1",
+        "schema" => "pkgeval-win-run/2",
         "run_id" => basename(report.run_dir),
         "started_at" => string(report.started_at),
         "finished_at" => string(report.finished_at),

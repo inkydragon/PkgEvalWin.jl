@@ -1,5 +1,6 @@
 function safe_name(name::AbstractString)
     cleaned = replace(String(name), r"[^A-Za-z0-9_.-]" => "_")
+    cleaned == name || (cleaned *= "-" * first(bytes2hex(sha256(name)), 8))
     return isempty(cleaned) ? "pkg" : cleaned
 end
 
@@ -48,10 +49,9 @@ end
 function write_job_file(path::AbstractString, config::WinConfiguration,
                         pkg::Package, output_dir::AbstractString, work_dir::AbstractString)
     data = Dict{String,Any}(
-        "schema" => "pkgeval-win-job/1",
+        "schema" => "pkgeval-win-job/2",
         "id" => basename(dirname(output_dir)),
         "goal" => string(config.goal),
-        "precompile" => config.precompile,
         "output_dir" => output_dir,
         "work_dir" => work_dir,
         "julia_args" => config.julia_args,
@@ -67,13 +67,7 @@ function runner_script()
     return joinpath(dirname(@__DIR__), "runner", "main.jl")
 end
 
-function truncate_log(log::AbstractString, limit::Integer)
-    sizeof(log) <= limit && return String(log)
-    # Never cut a UTF-8 code point: thisind returns the start of the
-    # character containing the byte at `limit`.
-    cut = thisind(log, min(Int(limit), ncodeunits(log)))
-    return String(SubString(log, 1, cut))
-end
+truncate_log(log::AbstractString, limit::Integer) = utf8_prefix(log, limit)
 
 """
     run_job(config, pkg, run_dir, julia; attempt=1, slot=nothing) -> Result
@@ -84,105 +78,121 @@ depots are reused when `config.cache_mode == :slot`.
 """
 function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString,
                  julia::JuliaInstall; attempt::Int=1,
-                 slot::Union{Nothing,Int}=nothing)
-    job_id = safe_name(pkg.name) * "-" * randstring(6)
+                 slot::Union{Nothing,Int}=nothing, classifier=default_classifier,
+                 inactivity_check=default_inactivity_check)
+    attempt > 1 && (slot = nothing)
+    job_id = safe_name(pkg.name) * "-" * string(attempt) * "-" * randstring(6)
     job_dir = joinpath(run_dir, "jobs", job_id)
+    evidence = joinpath(run_dir, "attempts", safe_name(pkg.name), lpad(string(attempt), 6, '0'))
+    ispath(evidence) && error("attempt already exists: $evidence")
+    mkpath(evidence)
     output_dir = joinpath(job_dir, "output")
     work_dir = joinpath(job_dir, "work")
     job_file = joinpath(job_dir, "job.toml")
-    log_name = safe_name(pkg.name) * "-" * job_id * ".log"
+    log_name = job_id * ".log"
     log_path = joinpath(run_dir, "logs", log_name)
-    depot = job_depot(config, job_dir, slot)
-
-    try
-        for dir in (job_dir, output_dir, work_dir, dirname(log_path))
-            mkpath(dir)
-        end
+    for dir in (job_dir, output_dir, work_dir, dirname(log_path))
+        mkpath(dir)
+    end
+    write_json(joinpath(evidence, "started.json"), Dict("schema" => "pkgeval-win-attempt/2", "package" => package_dict(pkg), "attempt" => attempt, "job_dir" => job_dir, "log_path" => log_name))
+    phase_provider = () -> Symbol(something(read_text(joinpath(output_dir, "phase")), "starting"))
+    result = try
         write_job_file(job_file, config, pkg, output_dir, work_dir)
         env = job_env(config, job_dir, julia; slot)
-
         process = if config.backend == :jobobject
             run_jobobject(julia.path, runner_script(), job_file, log_path;
-                          env, dir=work_dir, timeout=config.time_limit,
-                          log_limit=config.log_limit,
-                          memory_limit=effective_memory_limit(config),
-                          process_limit=config.process_limit,
-                          inactivity_limit=config.inactivity_limit)
+                env, dir=work_dir, timeout=config.time_limit, log_limit=config.log_limit,
+                memory_limit=effective_memory_limit(config), process_limit=config.process_limit,
+                inactivity_limit=config.inactivity_limit, inactivity_check, phase_provider)
         else
             cmd = `$(julia.path) --startup-file=no --history-file=no --color=no $(runner_script()) $(job_file)`
-            run_captured(cmd; env, dir=work_dir, log_path,
-                         timeout=config.time_limit, log_limit=config.log_limit)
+            run_captured(cmd; env, dir=work_dir, log_path, timeout=config.time_limit,
+                log_limit=config.log_limit, inactivity_limit=config.inactivity_limit,
+                inactivity_check, phase_provider, on_start=proc -> begin
+                    identity = local_process_identity(getpid(proc))
+                    identity === nothing || write_json(joinpath(evidence, "local-process.json"), identity)
+                end)
         end
-
-        if process.backend_error !== nothing
-            result = Result(; configuration=config.name, package=pkg.name,
-                            status=:error, reason=:runner, infra=true,
-                            log="backend error: " * process.backend_error * "\n" * process.log,
-                            wall_duration=process.wall_time,
-                            log_path=missing, retries=attempt - 1)
-        else
-            installed = read_bool(joinpath(output_dir, "installed"))
-            goal_text = read_text(joinpath(output_dir, "goal"))
-            goal = goal_text === nothing ? config.goal :
-                   (goal_text == "load" ? :load : :test)
-            version = read_version(joinpath(output_dir, "version"))
-            duration = read_float(joinpath(output_dir, "duration"))
-
-            status, reason, tags = classify(; exitcode=process.exitcode, log=process.log,
-                                            timed_out=process.timed_out,
-                                            log_limited=process.log_limited,
-                                            inactive=process.inactive,
-                                            installed=installed, goal=goal)
-
-            if installed === missing && !process.timed_out && !process.log_limited &&
-               process.exitcode != 0 && isempty(strip(process.log))
-                status = :error
-                reason = :runner
-                infra = true
-            else
-                infra = false
-            end
-
-            log = truncate_log(process.log, config.log_limit)
-            duration = process.cpu_time > 0 ? process.cpu_time : duration
-            result = Result(; configuration=config.name, package=pkg.name,
-                            version, status, reason, tags,
-                            duration, wall_duration=process.wall_time,
-                            input_output=process.io_bytes,
-                            peak_rss=process.peak_memory,
-                            exitcode=process.exitcode,
-                            log, log_path=log_name, infra, retries=attempt - 1)
-        end
-
-        try
-            write_json(joinpath(job_dir, "result.json"), result_dict(result))
+        goal_text = read_text(joinpath(output_dir, "goal"))
+        context = ClassificationContext(; package=pkg, julia, attempt,
+            requested_goal=config.goal, actual_goal=goal_text == "load" ? :load : config.goal,
+            installed=read_bool(joinpath(output_dir, "installed")), phase=phase_provider(),
+            exception=read_text(joinpath(output_dir, "exception")),
+            exitcode=process.exitcode, timed_out=process.timed_out,
+            log_limited=process.log_limited, inactive=process.inactive,
+            backend_error=process.backend_error, log_path=abspath(log_path), log=process.log,
+            evidence_path=abspath(evidence), wall_duration=process.wall_time,
+            cpu_time=config.backend == :local ? missing : process.cpu_time,
+            peak_job_memory=config.backend == :local ? missing : process.peak_memory,
+            io_bytes=process.io_bytes)
+        policy_error = nothing
+        c = try
+            checked_classification(classifier, context)
         catch err
-            @warn "could not write job result" exception=err
+            err isa InterruptException && rethrow()
+            policy_error = sprint(showerror, err)
+            Classification(:error, :policy, Symbol[], false)
         end
-        return result
+        if process.backend_error !== nothing && occursin("policy error", process.backend_error)
+            c = Classification(:error, :policy, Symbol[], false)
+        end
+        policy_error === nothing || write_json(joinpath(evidence, "policy-error.json"), Dict("error" => policy_error))
+        process.backend_error === nothing || write_json(joinpath(evidence, "backend-error.json"), Dict("error" => process.backend_error))
+        termination = process.timed_out ? :time_limit : process.log_limited ? :log_limit : process.inactive ? :inactivity : process.backend_error !== nothing ? :backend : nothing
+        Result(; configuration=config.name, package=pkg.name,
+            version=read_version(joinpath(output_dir, "version")), status=c.status, reason=c.reason,
+            tags=c.tags, retryable=c.retryable, phase=context.phase, termination,
+            evidence_path=relpath(evidence, run_dir), duration=process.cpu_time > 0 ? process.cpu_time : read_float(joinpath(output_dir, "duration")),
+            wall_duration=process.wall_time, input_output=process.io_bytes,
+            peak_job_memory=context.peak_job_memory, exitcode=process.exitcode,
+            log=process.log, log_path=log_name, infra=c.status == :error, retries=attempt-1)
     catch err
-        log = "job failed to execute: $(sprint(showerror, err))\n"
-        result = Result(; configuration=config.name, package=pkg.name,
-                        status=:error, reason=:runner, infra=true,
-                        log, wall_duration=0.0, log_path=missing,
-                        retries=attempt - 1)
-        try
-            write_json(joinpath(job_dir, "result.json"), result_dict(result))
-        catch
+        err isa InterruptException && rethrow()
+        message = sprint(showerror, err)
+        open(log_path, "a") do io
+            println(io, "host error: ", message)
         end
-        return result
-    finally
-        try
-            capture_registry(depot, config.root)
-        catch err
-            @warn "could not update registry cache" exception=err
-        end
-        if !config.keep_workdir
-            try
-                rm(job_dir; recursive=true, force=true)
-            catch err
-                @warn "could not remove job directory" job_dir exception=err
+        write_json(joinpath(evidence, "host-error.json"), Dict("error" => message))
+        Result(; configuration=config.name, package=pkg.name, status=:error,
+            reason=occursin("policy error", message) ? :policy : :runner, infra=true,
+            retryable=!occursin("policy error", message) && transient_io_error(message),
+            phase=phase_provider(), evidence_path=relpath(evidence, run_dir),
+            termination=occursin("policy error", message) ? :policy : :backend,
+            exitcode=UInt32(1), log=bounded_log(log_path, config.log_limit), log_path=log_name, retries=attempt-1)
+    end
+    # Archive evidence and commit the attempt before any destructive cleanup.
+    for name in ("job.toml", "output", "work")
+        source = joinpath(job_dir, name)
+        if name == "work"
+            for file in ("Project.toml", "Manifest.toml")
+                isfile(joinpath(source, file)) && cp(joinpath(source, file), joinpath(evidence, file); force=true)
             end
+        elseif ispath(source)
+            cp(source, joinpath(evidence, name); force=true)
+        end
+    end
+    write_json(joinpath(evidence, "result.json"), result_dict(result))
+    capture_registry(job_depot(config, job_dir, slot), config.root)
+    if !config.keep_workdir
+        try
+            remove_jobdir(job_dir)
+        catch err
+            @warn "could not clean job directory" job_dir exception=err
+        end
+    end
+    return result
+end
+
+function remove_jobdir(path::AbstractString)
+    for attempt in 1:6
+        try
+            rm(path; recursive=true, force=true)
+            return nothing
+        catch err
+            retry = Sys.iswindows() && err isa Base.IOError &&
+                err.code in (Base.UV_EACCES, Base.UV_EBUSY, Base.UV_EPERM)
+            (!retry || attempt == 6) && rethrow()
+            sleep(0.1 * 2.0^(attempt - 1))
         end
     end
 end

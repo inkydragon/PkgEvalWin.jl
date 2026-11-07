@@ -269,7 +269,8 @@ function run_jobobject(julia_path::AbstractString, runner::AbstractString,
                        dir::AbstractString=pwd(),
                        timeout::Real=1800, log_limit::Integer=2^20,
                        memory_limit::Integer=0, process_limit::Integer=0,
-                       inactivity_limit::Real=300)
+                       inactivity_limit::Real=300, inactivity_check=default_inactivity_check,
+                       phase_provider=() -> :starting)
     Sys.iswindows() ||
         throw(ArgumentError("run_jobobject is only available on Windows"))
 
@@ -283,10 +284,9 @@ function run_jobobject(julia_path::AbstractString, runner::AbstractString,
     timed_out = false
     log_limited = false
     inactive = false
-    started = time()
+    started = monotime()
+    activity = ActivityState()
     last_cpu = 0.0
-    last_io = Int64(0)
-    last_change = started
     acct = nothing
     ext = nothing
     try
@@ -306,7 +306,7 @@ function run_jobobject(julia_path::AbstractString, runner::AbstractString,
             elseif rc == UInt32(0xffffffff)
                 error("WaitForSingleObject failed (error $(Int(_last_error())))")
             end
-            if time() - started > timeout
+            if monotime() - started > timeout
                 timed_out = true
                 terminate_job(job)
                 break
@@ -319,16 +319,10 @@ function run_jobobject(julia_path::AbstractString, runner::AbstractString,
             end
             acct = query_accounting(job)
             ext = query_extended(job)
-            if acct !== nothing && ext !== nothing
-                cpu = (acct.TotalUserTime + acct.TotalKernelTime) / 1.0e7
-                io = Int64(ext.IoInfo.ReadTransferCount + ext.IoInfo.WriteTransferCount)
-                if cpu > last_cpu + 0.1 || io > last_io + 1000
-                    last_change = time()
-                end
-                last_cpu = cpu
-                last_io = io
-            end
-            if time() - last_change > inactivity_limit
+            cpu = acct === nothing ? missing : (acct.TotalUserTime + acct.TotalKernelTime) / 1.0e7
+            ismissing(cpu) || (last_cpu = cpu)
+            sample = ActivitySample(monotime(), cpu, Int64(size), missing)
+            if check_activity!(activity, sample, inactivity_check, phase_provider(), log_path, inactivity_limit)
                 inactive = true
                 terminate_job(job)
                 break
@@ -339,32 +333,38 @@ function run_jobobject(julia_path::AbstractString, runner::AbstractString,
         # Let TerminateJobObject / normal exit settle before reading the code.
         wait_process(process, 5000)
         code = exit_code(process)
+        log_limited |= isfile(log_path) && filesize(log_path) > log_limit
         acct = query_accounting(job)
         ext = query_extended(job)
         cpu = acct === nothing ? 0.0 : (acct.TotalUserTime + acct.TotalKernelTime) / 1.0e7
-        io = ext === nothing ? Int64(0) :
-             Int64(ext.IoInfo.ReadTransferCount + ext.IoInfo.WriteTransferCount)
+        io = missing # JOBOBJECT_EXTENDED_LIMIT_INFORMATION.IoInfo is reserved.
         peak = ext === nothing ? Int64(0) : Int64(ext.PeakJobMemoryUsed)
-        log = isfile(log_path) ? String(read(log_path)) : ""
-        log = replace(log, "\r\n" => "\n")
-        if sizeof(log) > log_limit
-            bytes = Vector{UInt8}(codeunits(log))
-            log = String(bytes[1:Int(log_limit)])
-        end
+        log = bounded_log(log_path, log_limit)
         return ProcessResult(code, timed_out, log_limited, inactive,
-                             time() - started, cpu, peak, io, log, nothing)
+                             monotime() - started, cpu, peak, io, log, nothing)
     catch err
         timed_out || terminate_job(job)
         # If assignment/resume failed, the process may not be in the job yet.
         terminate_process(process)
-        log = isfile(log_path) ? replace(String(read(log_path)), "\r\n" => "\n") : ""
-        return ProcessResult(UInt32(1), timed_out, log_limited, inactive,
-                             time() - started, last_cpu, 0, last_io, log,
+        process == C_NULL || wait_process(process, 5000)
+        err isa InterruptException && rethrow()
+        log = bounded_log(log_path, log_limit)
+        raw_code = process == C_NULL ? UInt32(1) : exit_code(process)
+        return ProcessResult(raw_code, timed_out, log_limited, inactive,
+                             monotime() - started, last_cpu, 0, missing, log,
                              sprint(showerror, err))
     finally
+        # TerminateJobObject is asynchronous. Keep the handle open until every
+        # member has exited before callers archive/remove files.
+        terminate_job(job)
+        drained = timedwait(5.0; pollint=0.05) do
+            accounting = query_accounting(job)
+            accounting === nothing || accounting.ActiveProcesses == 0
+        end
         close_handle(process)
         close_handle(thread)
         close_job(job)
+        drained == :ok || error("Job Object cleanup timed out")
         # cmd may briefly keep the batch file open; do not let a temp-dir
         # cleanup race with that.
         try

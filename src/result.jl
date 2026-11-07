@@ -7,13 +7,17 @@ Base.@kwdef struct Result
     tags::Vector{Symbol} = Symbol[]
     duration::Float64 = 0.0
     wall_duration::Float64 = 0.0
-    input_output::Int64 = 0
-    peak_rss::Int64 = 0
+    input_output::Union{Missing,Int64} = missing
+    peak_job_memory::Union{Missing,Int64} = missing
     exitcode::UInt32 = UInt32(0)
     log::String = ""
     log_path::Union{Missing,String} = missing
     infra::Bool = false
     retries::Int = 0
+    retryable::Bool = false
+    phase::Symbol = :starting
+    termination::Union{Nothing,Symbol} = nothing
+    evidence_path::Union{Nothing,String} = nothing
 end
 
 Base.@kwdef struct RunReport
@@ -41,7 +45,7 @@ end
 
 function result_dict(result::Result)
     return Dict{String,Any}(
-        "schema" => "pkgeval-win-result/1",
+        "schema" => "pkgeval-win-result/2",
         "configuration" => result.configuration,
         "package" => result.package,
         "version" => result.version === missing ? nothing : string(result.version),
@@ -50,12 +54,16 @@ function result_dict(result::Result)
         "tags" => string.(result.tags),
         "duration" => result.duration,
         "wall_duration" => result.wall_duration,
-        "input_output" => result.input_output,
-        "peak_rss" => result.peak_rss,
+        "input_output" => ismissing(result.input_output) ? nothing : result.input_output,
+        "peak_job_memory" => ismissing(result.peak_job_memory) ? nothing : result.peak_job_memory,
         "exitcode" => Int64(result.exitcode),
         "log_path" => result.log_path === missing ? nothing : result.log_path,
         "infra" => result.infra,
         "retries" => result.retries,
+        "retryable" => result.retryable,
+        "phase" => string(result.phase),
+        "termination" => result.termination === nothing ? nothing : string(result.termination),
+        "evidence_path" => result.evidence_path,
     )
 end
 
@@ -64,6 +72,7 @@ function json_value(data, key, default=nothing)
 end
 
 function result_from_dict(data, run_dir::AbstractString)
+    json_value(data, "schema", "") == "pkgeval-win-result/2" || throw(ArgumentError("unsupported result schema; old data has been preserved"))
     status = Symbol(String(data["status"]))
     reason_value = json_value(data, "reason", nothing)
     reason = reason_value === nothing ? missing : Symbol(String(reason_value))
@@ -74,7 +83,7 @@ function result_from_dict(data, run_dir::AbstractString)
     log = ""
     if log_name !== nothing
         log_path = joinpath(run_dir, "logs", String(log_name))
-        isfile(log_path) && (log = String(read(log_path)))
+        isfile(log_path) && (log = bounded_log(log_path))
     end
     return Result(;
         configuration=String(json_value(data, "configuration", "unnamed")),
@@ -82,20 +91,26 @@ function result_from_dict(data, run_dir::AbstractString)
         version, status, reason, tags,
         duration=Float64(json_value(data, "duration", 0.0)),
         wall_duration=Float64(json_value(data, "wall_duration", 0.0)),
-        input_output=Int64(json_value(data, "input_output", 0)),
-        peak_rss=Int64(json_value(data, "peak_rss", 0)),
+        input_output=json_value(data, "input_output", nothing) === nothing ? missing : Int64(data["input_output"]),
+        peak_job_memory=json_value(data, "peak_job_memory") === nothing ? missing : Int64(data["peak_job_memory"]),
         exitcode=UInt32(json_value(data, "exitcode", 0)),
         log,
         log_path=log_name === nothing ? missing : String(log_name),
         infra=Bool(json_value(data, "infra", false)),
         retries=Int(json_value(data, "retries", 0)),
+        retryable=Bool(json_value(data, "retryable", false)),
+        phase=Symbol(String(json_value(data, "phase", "starting"))),
+        termination=json_value(data, "termination") === nothing ? nothing : Symbol(String(data["termination"])),
+        evidence_path=json_value(data, "evidence_path") === nothing ? nothing : String(data["evidence_path"]),
     )
 end
 
 function write_json(path::AbstractString, value)
     mkpath(dirname(path))
-    open(path, "w") do io
+    tmp = path * ".tmp-" * randstring(8)
+    open(tmp, "w") do io
         JSON3.pretty(io, value)
     end
+    Base.Filesystem.rename(tmp, path)
     return path
 end

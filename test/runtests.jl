@@ -3,6 +3,9 @@ using Test
 
 const FIXTURES = joinpath(@__DIR__, "fixtures")
 
+include("stability.jl")
+include("policy_contracts.jl")
+
 @testset "package specs" begin
     pkg = parse_package_spec("Example@0.5.5")
     @test pkg.name == "Example"
@@ -83,9 +86,10 @@ end
         @test resumed.results[1].status == :test
 
         fail = package_from_path(joinpath(FIXTURES, "FailPkg"))
-        report = evaluate(config, [fail]; jobs=1)
+        report = evaluate(config, [fail]; jobs=1, retry=2)
         @test report.results[1].status == :fail
         @test report.results[1].reason == :test_failures
+        @test report.results[1].retries == 0
 
         no_tests = package_from_path(joinpath(FIXTURES, "NoTestsPkg"))
         report = evaluate(config, [no_tests]; jobs=1)

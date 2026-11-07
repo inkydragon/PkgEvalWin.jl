@@ -34,7 +34,7 @@ function log_tail(log::AbstractString; lines::Integer=40, max_bytes::Integer=16_
     first_line = max(1, length(text) - Int(lines) + 1)
     tail = join(text[first_line:end], "\n")
     # The cap is for display; count characters so we never cut a UTF-8 code point.
-    length(tail) > max_bytes && (tail = last(tail, Int(max_bytes)))
+    tail = utf8_suffix(tail, max_bytes)
     return tail
 end
 
@@ -61,9 +61,6 @@ function classify(; exitcode::UInt32, log::AbstractString,
         return (:kill, :inactivity, tags)
     end
 
-    if installed === false
-        return (:skip, :uninstallable, tags)
-    end
 
     # Windows NTSTATUS values and their POSIX-ish counterparts.
     if exitcode == 0xC0000005 || exitcode == 139
@@ -84,8 +81,19 @@ function classify(; exitcode::UInt32, log::AbstractString,
         return (goal, missing, tags)
     end
 
-    # Log-based refinement, roughly in PkgEval's priority order.
-    if occursin("OutOfMemoryError", text) || occursin("ReadOnlyMemoryError", text) ||
+    # Final test conclusions take precedence over child precompilation diagnostics.
+    occursin("Failed to precompile", text) && push!(tags, :precompile)
+    if occursin("Test Failed", text) || (occursin("Some tests did not pass", text) && occursin("0 errored", text))
+        return (:fail, :test_failures, tags)
+    elseif occursin("Error During Test", text) || occursin("Some tests did not pass", text)
+        return (:fail, :test_errors, tags)
+    end
+    filter!(!=(:precompile), tags)
+    if occursin(r"(?i)could not resolve host|connection refused|resolving timed out|temporary failure in name resolution|failed to connect|操作超时|giterror.*(?:timeout|network)|operation (?:too slow|timed out)|connection (?:reset|timed out)|HTTP/.*while requesting", text)
+        return (:fail, :network, tags)
+    end
+    # Log-based refinement.
+    if occursin("OutOfMemoryError", text) ||
        occursin("cannot allocate memory", text)
         push!(tags, :oom)
         return (:kill, :resource_limit, tags)
@@ -96,6 +104,8 @@ function classify(; exitcode::UInt32, log::AbstractString,
         return (:crash, :gc_corruption, tags)
     elseif occursin("Internal error:", text)
         return (:crash, :internal, tags)
+    elseif installed === false
+        return (:skip, :uninstallable, tags)
     elseif occursin("Failed to precompile", text)
         return (:fail, :precompile, tags)
     elseif occursin("Method overwriting is not permitted", text)
@@ -140,3 +150,63 @@ function classify(; exitcode::UInt32, log::AbstractString,
 
     return (:fail, :unknown, tags)
 end
+
+Base.@kwdef struct ClassificationContext
+    package::Package
+    julia::Any
+    attempt::Int
+    requested_goal::Symbol
+    actual_goal::Symbol
+    installed::Union{Bool,Missing}
+    phase::Symbol
+    exception::Union{Nothing,String}
+    exitcode::UInt32
+    timed_out::Bool
+    log_limited::Bool
+    inactive::Bool
+    backend_error::Union{Nothing,String}
+    log_path::String
+    log::String
+    evidence_path::String
+    wall_duration::Float64
+    cpu_time::Union{Missing,Float64}
+    peak_job_memory::Union{Missing,Int64}
+    io_bytes::Union{Missing,Int64}
+end
+
+struct Classification
+    status::Symbol
+    reason::Union{Missing,Symbol}
+    tags::Vector{Symbol}
+    retryable::Bool
+end
+
+function default_classifier(c::ClassificationContext)
+    c.backend_error === nothing || return Classification(:error, :runner, Symbol[], transient_io_error(c.backend_error))
+    status, reason, tags = classify(; exitcode=c.exitcode, log=c.log,
+        timed_out=c.timed_out, log_limited=c.log_limited, inactive=c.inactive,
+        installed=c.installed, goal=c.actual_goal)
+    if status in (:test, :load) && !(c.installed === true && c.phase === :finished)
+        return Classification(:error, :protocol, tags, false)
+    end
+    if c.installed === missing && c.exitcode != 0 && isempty(strip(c.log)) && !(c.timed_out || c.log_limited || c.inactive) && status != :crash
+        return Classification(:error, :runner, tags, false)
+    end
+    retryable = reason === :network || (c.timed_out && c.phase in (:testing, :loading))
+    return Classification(status, reason, tags, retryable)
+end
+
+function checked_classification(classifier, context)
+    c = classifier(context)
+    c isa Classification || throw(ArgumentError("classifier must return Classification"))
+    c.status in (:test, :load, :fail, :skip, :crash, :kill, :error) ||
+        throw(ArgumentError("invalid classification status $(c.status)"))
+    c.reason === missing || !isempty(string(c.reason)) || throw(ArgumentError("empty reason"))
+    all(t -> !isempty(string(t)), c.tags) || throw(ArgumentError("empty tag"))
+    if c.status in (:test, :load) && (context.exitcode != 0 || context.timed_out || context.log_limited || context.inactive || context.backend_error !== nothing)
+        throw(ArgumentError("unsuccessful process cannot be classified as successful"))
+    end
+    return c
+end
+
+transient_io_error(text) = occursin(r"(?i)EAGAIN|ETIMEDOUT|temporarily unavailable|ERROR_SHARING_VIOLATION|sharing violation", text)

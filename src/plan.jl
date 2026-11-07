@@ -204,7 +204,7 @@ function plan_packages(config::WinConfiguration, packages::Vector{Package};
         resolved = pkg.version !== nothing || pkg.path !== nothing
         push!(entries, PlanEntry(pkg, resolved, get(errors, pkg.name, nothing)))
     end
-    plan = Plan("pkgeval-win-plan/1", julia, config.registry, registry_commit_value,
+    plan = Plan("pkgeval-win-plan/2", julia, config.registry, registry_commit_value,
                 fingerprint, entries, abspath(plan_path))
     write_json(plan.path, plan_dict(plan))
     return plan

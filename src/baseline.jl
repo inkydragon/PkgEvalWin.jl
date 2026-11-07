@@ -60,7 +60,6 @@ function baseline_cache_key(config::WinConfiguration, packages::Vector{Package};
         "julia_args=$(join(sort(config.julia_args), ','))",
         "env=$(join(sort(config.env), ','))",
         "threads=$(config.threads)",
-        "precompile=$(config.precompile)",
         "time_limit=$(config.time_limit)",
         "memory_limit=$(config.memory_limit)",
         "process_limit=$(config.process_limit)",

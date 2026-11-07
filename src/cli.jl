@@ -164,6 +164,7 @@ end
 function packages_from_plan(path::AbstractString)
     isfile(path) || throw(ArgumentError("plan not found: $path"))
     data = JSON3.read(read(path, String))
+    json_value(data, "schema", "") == "pkgeval-win-plan/2" || throw(ArgumentError("unsupported plan protocol; old data preserved"))
     packages = Package[]
     for entry in data["packages"]
         name = String(entry["name"])
@@ -209,7 +210,7 @@ function cmd_plan(opts, flags)
 end
 
 function cmd_run(opts, flags)
-    config = config_from_opts(opts, flags)
+    config = validate_config(resume_config_from_opts(opts, flags))
     packages = build_packages(opts)
     if "clean-cache" in flags
         clean_slots!(config)
@@ -228,12 +229,17 @@ function cmd_run(opts, flags)
 end
 
 function cmd_collect(opts, flags)
-    config = config_from_opts(opts, flags)
+    config = validate_config(config_from_opts(opts, flags))
     run_dir = opt(opts, "run", nothing)
     run_dir === nothing && (run_dir = latest_run(config.root))
     run_json = joinpath(run_dir, "run.json")
-    isfile(run_json) || throw(ArgumentError("run.json not found in $run_dir"))
-    data = JSON3.read(read(run_json, String))
+    if isfile(run_json)
+        data = JSON3.read(read(run_json, String))
+        json_value(data, "schema", "") == "pkgeval-win-run/2" || throw(ArgumentError("unsupported run protocol; old data preserved"))
+    else
+        report = load_run_report(run_dir, config)
+        data = Dict("results" => result_dict.(report.results))
+    end
     only_failed = opt(opts, "only", nothing) == "failed"
     for result in data["results"]
         status = String(result["status"])
@@ -243,7 +249,7 @@ function cmd_collect(opts, flags)
         log = haskey(result, "log_path") && result["log_path"] !== nothing ?
               joinpath(run_dir, "logs", String(result["log_path"])) : nothing
         if log !== nothing && isfile(log)
-            println(log_tail(read(log, String); lines=20))
+            println(log_tail(bounded_log(log); lines=20))
         end
         println()
     end
@@ -312,4 +318,37 @@ function main(args::Vector{String}=ARGS)
         println(stderr, "pkgeval-win: ", sprint(showerror, err))
         return 3
     end
+end
+
+function resume_config_from_opts(opts, flags)
+    haskey(opts, "resume") || return config_from_opts(opts, flags)
+    path = joinpath(opt(opts, "resume"), "execution.json")
+    isfile(path) || throw(ArgumentError("unsupported run format: execution.json missing; old data preserved"))
+    data = JSON3.read(read(path, String), Dict{String,Any})
+    get(data, "schema", "") == "pkgeval-win-execution/2" || throw(ArgumentError("unsupported execution protocol"))
+    values = Dict{Symbol,Any}()
+    for field in fieldnames(WinConfiguration)
+        field in (:name, :jobs, :keep_workdir) && continue
+        T = fieldtype(WinConfiguration, field)
+        value = data["config"][string(field)]
+        values[field] = T == Symbol ? Symbol(value) : T == Vector{String} ? String.(value) : convert(T, value)
+    end
+    # Non-execution fields are deliberately absent from the identity.
+    values[:name] = "run"
+    values[:keep_workdir] = false
+    values[:jobs] = 0
+    saved = WinConfiguration(; values...)
+    requested = config_from_opts(opts, flags)
+    mapping = Dict("root" => :root, "julia" => :julia, "name" => :name,
+        "jobs" => :jobs, "threads" => :threads, "goal" => :goal,
+        "time-limit" => :time_limit, "memory" => :memory_limit,
+        "min-free-gb" => :min_free_gb, "log-limit" => :log_limit,
+        "process-limit" => :process_limit, "inactivity-limit" => :inactivity_limit)
+    overrides = Dict{Symbol,Any}()
+    for (option, field) in mapping
+        haskey(opts, option) && (overrides[field] = getfield(requested, field))
+    end
+    "cache" in flags && (overrides[:cache_mode] = :slot)
+    "keep" in flags && (overrides[:keep_workdir] = true)
+    return WinConfiguration(saved; overrides...)
 end

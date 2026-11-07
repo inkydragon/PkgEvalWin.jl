@@ -6,9 +6,11 @@ using Pkg
 using TOML
 
 function write_result(dir::AbstractString, name::AbstractString, value)
-    open(joinpath(dir, name), "w") do io
+    tmp = joinpath(dir, name * ".tmp")
+    open(tmp, "w") do io
         print(io, value)
     end
+    Base.Filesystem.rename(tmp, joinpath(dir, name))
     return nothing
 end
 
@@ -45,6 +47,7 @@ end
 function main(args)
     length(args) == 1 || error("usage: julia main.jl <job.toml>")
     job = TOML.parsefile(args[1])
+    get(job, "schema", "") == "pkgeval-win-job/2" || error("unsupported job protocol")
     output_dir = String(job["output_dir"])
     work_dir = String(job["work_dir"])
     mkpath(output_dir)
@@ -55,9 +58,13 @@ function main(args)
     installed = false
     started = time()
 
+    phase = "starting"
+    write_result(output_dir, "phase", phase)
     write_result(output_dir, "installed", "false")
     try
-        Pkg.activate(; temp=true)
+        phase = "installing"
+        write_result(output_dir, "phase", phase)
+        Pkg.activate(work_dir)
         install_package(pkg)
         installed = true
         write_result(output_dir, "installed", "true")
@@ -71,6 +78,8 @@ function main(args)
         end
         write_result(output_dir, "goal", string(goal))
 
+        phase = goal == :load ? "loading" : "testing"
+        write_result(output_dir, "phase", phase)
         if goal == :load
             Core.eval(Main, Meta.parse("using " * name))
         else
@@ -81,8 +90,10 @@ function main(args)
         end
 
         write_result(output_dir, "duration", string(time() - started))
+        write_result(output_dir, "phase", "finished")
         exit(0)
     catch err
+        write_result(output_dir, "exception", "phase=$phase\ntype=$(typeof(err))\n" * first(sprint(showerror, err), 4000))
         installed || write_result(output_dir, "installed", "false")
         write_result(output_dir, "duration", string(time() - started))
         showerror(stderr, err, catch_backtrace())

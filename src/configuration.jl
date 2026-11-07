@@ -33,7 +33,6 @@ Base.@kwdef struct WinConfiguration
 
     # Goals and limits
     goal::Symbol = :test
-    precompile::Bool = true
     log_limit::Int64 = 2^20        # 1 MiB
     time_limit::Float64 = 30 * 60
     memory_limit::Int64 = 0        # 0 = auto: min(8 GiB, 50% RAM)
