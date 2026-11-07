@@ -11,6 +11,8 @@ function Base.show(io::IO, j::JuliaInstall)
 end
 
 julia_exe_name() = Sys.iswindows() ? "julia.exe" : "julia"
+depot_separator() = Sys.iswindows() ? ";" : ":"
+
 
 function _julia_executable(path::AbstractString)
     path = abspath(expanduser(path))

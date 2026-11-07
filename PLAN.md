@@ -143,7 +143,8 @@ ConditionalPkg：baseline PASS -> candidate FAIL/test_failures，分类 regressi
 - [x] 代码评审文档：[`docs/code-review.md`](docs/code-review.md)
 - [x] `run_job` 统一 `finally` 清理、UTF-8 日志截断、diff 缓存隔离、Julia 探测复用
 - [ ] Backend 接口抽象
-- [ ] `job.jl` 拆分 + `format.jl` 去重
+- [x] `job.jl` 拆分（result/jobenv/run/report）+ `format.jl` 去重
+- [x] `DepotLayout` / `clean_julia_env` 统一环境策略
 - [ ] 缓存跨进程锁
 - [ ] 自动 baseline 缓存
 

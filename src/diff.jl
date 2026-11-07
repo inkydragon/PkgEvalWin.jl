@@ -80,12 +80,6 @@ function _diff_link(diff_dir::AbstractString, report::RunReport, result::Result)
     return "[log](" * replace(rel, '\\' => '/') * ")"
 end
 
-function _format_result(result::Result)
-    result.infra && return "ERROR/" * (result.reason === missing ? "infra" : string(result.reason))
-    reason = result.reason === missing ? "" : "/" * string(result.reason)
-    return string(result.status, reason)
-end
-
 function diff_counts(entries::Vector{DiffEntry})
     counts = Dict{Symbol,Int}()
     for entry in entries
@@ -123,8 +117,8 @@ function write_diff_markdown(report::DiffReport)
             println(io, "| Package | Baseline | Candidate | Note | Logs |")
             println(io, "|---|---|---|---|---|")
             for entry in regressions
-                println(io, "| ", entry.package, " | ", _format_result(entry.baseline),
-                        " | ", _format_result(entry.candidate), " | ", entry.note, " | ",
+                println(io, "| ", entry.package, " | ", result_label(entry.baseline),
+                        " | ", result_label(entry.candidate), " | ", entry.note, " | ",
                         _diff_link(report.dir, report.baseline, entry.baseline), " / ",
                         _diff_link(report.dir, report.candidate, entry.candidate), " |")
             end
@@ -134,8 +128,8 @@ function write_diff_markdown(report::DiffReport)
                 println(io)
                 println(io, "#### ", entry.package, " — ", entry.status)
                 println(io)
-                println(io, "- baseline: `", _format_result(entry.baseline), "`")
-                println(io, "- candidate: `", _format_result(entry.candidate), "`")
+                println(io, "- baseline: `", result_label(entry.baseline), "`")
+                println(io, "- candidate: `", result_label(entry.candidate), "`")
                 println(io, "- ", entry.note)
                 if !isempty(strip(entry.baseline.log))
                     println(io)
@@ -228,8 +222,8 @@ function print_diff_summary(report::DiffReport; io::IO=stdout)
     else
         println(io, "Regressions:")
         for entry in regressions
-            println(io, "  ", rpad(entry.package, 24), _format_result(entry.baseline),
-                    " -> ", _format_result(entry.candidate), "  (", entry.note, ")")
+            println(io, "  ", rpad(entry.package, 24), result_label(entry.baseline),
+                    " -> ", result_label(entry.candidate), "  (", entry.note, ")")
         end
     end
     println(io, "Diff: ", report.markdown_path)

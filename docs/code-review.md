@@ -36,7 +36,10 @@
 - diff 强制 baseline/candidate 使用 `cache_mode=:fresh`，避免共享 slot 缓存掩盖回归（`--cache` 在 diff 中会警告并忽略）；
 - `WinConfiguration(cfg; kwargs...)` copy constructor；
 - `evaluate` 复用已解析的 `JuliaInstall`，避免 `plan_packages` 再探测一次 Julia；
-- 删除未使用代码：`status_message`、`package_spec`、`plan_entry` 参数、`WAIT_TIMEOUT`、`JOB_OBJECT_BASIC_LIMIT_INFORMATION`、重复的 `is_diff_success`。
+- 删除未使用代码：`status_message`、`package_spec`、`plan_entry` 参数、`WAIT_TIMEOUT`、`JOB_OBJECT_BASIC_LIMIT_INFORMATION`、重复的 `is_diff_success`；
+- 拆分 `job.jl`：`result.jl`（Result/RunReport/JSON）、`jobenv.jl`（DepotLayout/clean env/registry cache）、`run.jl`（单作业）、`report.jl`（加载历史 run）；
+- 抽出 `format.jl`，统一 `status_label`/`format_seconds`/`result_label`，summary/diff 共用；
+- 引入 `DepotLayout`/`clean_julia_env`/`depot_separator`，job/resolver 共用 depot 与环境策略。
 
 ## 4. 主要技术债
 
@@ -79,21 +82,10 @@
      ```
      `LocalBackend` 包装 `run_captured`，`JobObjectBackend` 包装 `run_jobobject`；`run_job` 只依赖接口。
 
-2. **`job.jl` 过大（约 420 行）**
-   - 同时包含 `Result`/`RunReport`、JSON 序列化、加载、环境、depot、进程调度、分类、清理。
-   - 建议拆成：
-     - `result.jl`：`Result`、`RunReport`、`result_dict`/`result_from_dict`；
-     - `report.jl`：`load_run_results`/`load_run_report`/`write_run_json`；
-     - `jobenv.jl`：`job_env`/`job_depot`/registry cache；
-     - `run.jl`：`run_job` 生命周期。
+2. ~~`job.jl` 过大~~ **已完成**：拆成 `result.jl`/`jobenv.jl`/`run.jl`/`report.jl`，`job.jl` 只做 include。
+3. ~~环境/depot 策略重复~~ **已完成**：`DepotLayout` + `clean_julia_env` + `depot_separator`，job/resolver 共用。
 
-3. **环境/depot 策略重复**
-   - `job_env`、`resolver_env`、`run_job` 都拼 `JULIA_DEPOT_PATH`；`startswith(key, "JULIA_")` 清理逻辑重复。
-   - 建议引入 `DepotLayout`/`clean_julia_env`，让 job、resolver、registry bootstrap 共用。
-
-4. **summary/diff 结果格式化重复**
-   - `status_label`/`format_seconds`/`is_success`/结果表逻辑在 `summary.jl` 和 `diff.jl` 各有一套。
-   - 建议抽 `src/format.jl`，提供 `status_label`、`result_label`、`format_seconds`、`result_table_row`。
+4. ~~summary/diff 结果格式化重复~~ **已完成**：抽出 `src/format.jl`，统一 `status_label`、`format_seconds`、`result_label`。
 
 5. **runner 与控制器协议重复**
    - `runner/main.jl` 自己构造 `PackageSpec`，控制器有 `Package` → `PackageSpec` 逻辑（已删除未用的 `package_spec`）。
@@ -131,8 +123,8 @@
 | 顺序 | 重构 | 风险 | 价值 |
 |---|---|---|---|
 | 1 | Backend 接口 + `ProcessResult` 统一 | 中 | 去掉 `if backend`，为容器/未来后端留缝 |
-| 2 | 拆 `job.jl` + `format.jl` | 低 | 降低单文件复杂度，便于 review |
-| 3 | `DepotLayout`/`clean_julia_env` | 低 | 消除三处环境策略漂移 |
+| 2 | ~~拆 `job.jl` + `format.jl`~~ 已完成 | 低 | 降低单文件复杂度，便于 review |
+| 3 | ~~`DepotLayout`/`clean_julia_env`~~ 已完成 | 低 | 消除三处环境策略漂移 |
 | 4 | 自动 baseline 缓存 | 中 | diff 可用于持续 PR |
 | 5 | 缓存文件锁 + IO 指标 | 中 | 多进程安全、结果完整 |
 | 6 | 完整依赖求解/dry-run | 高 | 提高 plan 精度 |

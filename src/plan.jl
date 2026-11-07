@@ -91,16 +91,10 @@ function ensure_registry(config::WinConfiguration, julia::JuliaInstall)
 end
 
 function resolver_env(config::WinConfiguration, julia::JuliaInstall)
-    env = Dict{String,String}()
-    for (key, value) in ENV
-        if startswith(key, "JULIA_") && key != "JULIA_PKG_SERVER"
-            continue
-        end
-        env[key] = value
-    end
+    env = clean_julia_env()
     depots = String[registry_cache(config)]
     append!(depots, julia_share_depots(julia))
-    env["JULIA_DEPOT_PATH"] = join(depots, Sys.iswindows() ? ";" : ":")
+    env["JULIA_DEPOT_PATH"] = join(depots, depot_separator())
     env["JULIA_PKG_PRECOMPILE_AUTO"] = "0"
     env["JULIA_NUM_THREADS"] = "1"
     return env
