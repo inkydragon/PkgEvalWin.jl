@@ -81,7 +81,7 @@ JULIA_DEPOT_PATH=$PWD/.deps/depot julia --project bin/pkgeval-win.jl \
 - [ ] 10 包 × 4 并发 soak
 - [x] Linux 用 LocalBackend 跑同一套 fixture
 
-### 2.1 M2 验收结果（Windows 11 + Julia 1.13.3，经 WSL 调用）
+### 2.1 M2 验收结果（Windows 11，Julia 1.10/1.11/1.13，经 WSL 调用）
 
 ```text
 Julia 1.10.13 / 1.11.2 / 1.13.3（Windows 11）：Pkg.test() 44 passed each
@@ -101,7 +101,6 @@ FailPkg + --retry 1: 执行两次，结果 retries=1
 - [ ] `plan` 解析精确版本（registry），`run --plan` 钉定
 - [ ] 记录 Julia commit、registry commit、host fingerprint
 - [ ] `--cache` slot depot、缓存校验/清理
-- [x] `--resume`（跳过已完成；`--retry-failed` 重跑未通过）、`--retry-failed`
 - [ ] 全局环境隔离测试（跑前跑后 `~/.julia` 无变化）
 
 ## 4. 后续（非 v1 必需）
@@ -112,7 +111,7 @@ FailPkg + --retry 1: 执行两次，结果 retries=1
 - [ ] agent skill（`skills/pkgeval-win/SKILL.md`）
 - [ ] 全 registry / CI 农场
 
-## 5. 已知取舍（M1）
+## 5. 已知取舍
 
 - `plan` 先记录请求的 spec；精确版本在 `run` 后从 `Pkg.dependencies()` 读回，`plan.json` 标 `resolved=false`；M3 再做真正的解析钉定。
 - `--julia <version>` 先查 juliaup 安装目录；找不到就报错并提示用 `current`/本地路径；不自动下载（避免 M1 引入安装器）。
