@@ -5,6 +5,7 @@ const FIXTURES = joinpath(@__DIR__, "fixtures")
 
 include("stability.jl")
 include("policy_contracts.jl")
+include("resolver_contracts.jl")
 
 @testset "package specs" begin
     pkg = parse_package_spec("Example@0.5.5")

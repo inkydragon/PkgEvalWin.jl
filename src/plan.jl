@@ -54,7 +54,11 @@ end
 
 function registry_commit(config::WinConfiguration)
     toml = joinpath(registry_cache(config), "registries", "General.toml")
-    isfile(toml) || return nothing
+    if !isfile(toml)
+        tree = joinpath(registry_cache(config), "registries", "General")
+        isfile(joinpath(tree, "Registry.toml")) || return nothing
+        return path_content_hash(tree)
+    end
     data = try
         TOML.parsefile(toml)
     catch
@@ -70,7 +74,7 @@ end
 Make sure a General registry exists in the per-root cache depot.  This is the
 only network operation `plan` may perform; it installs no packages.
 """
-function ensure_registry(config::WinConfiguration, julia::JuliaInstall)
+function _locked_ensure_registry(config::WinConfiguration, julia::JuliaInstall)
     registry_present(config) && return true
     env = resolver_env(config, julia)
     log_path = joinpath(abspath(config.root), "cache", "registry-bootstrap.log")
@@ -117,11 +121,12 @@ function resolve_packages(config::WinConfiguration, julia::JuliaInstall,
     isempty(names) && return packages, Dict{String,String}()
     registry_present(config) || return packages, Dict{String,String}()
 
-    dir = mktempdir(prefix="pkgevalwin_resolve_")
+    dir = joinpath(abspath(config.root), "cache", "resolutions", new_run_id())
+    mkpath(dir)
     input = joinpath(dir, "input.toml")
     output = joinpath(dir, "output.toml")
     open(input, "w") do io
-        TOML.print(io, Dict("packages" => names))
+        TOML.print(io, Dict("schema" => "pkgeval-win-resolve/2", "packages" => names))
     end
     env = resolver_env(config, julia)
     cmd = `$(julia.path) --startup-file=no --color=no $(resolver_script()) $(input) $(output)`
@@ -130,14 +135,15 @@ function resolve_packages(config::WinConfiguration, julia::JuliaInstall,
                      timeout=120, log_limit=2^20)
     catch err
         @warn "registry resolution failed; leaving versions unresolved" exception=err
-        return packages, Dict{String,String}()
+        return packages, Dict(name => "registry resolution failed; evidence: $dir" for name in names)
     end
     if result.exitcode != 0 || !isfile(output)
         @warn "registry resolution failed; leaving versions unresolved" log=joinpath(dir, "resolve.log")
-        return packages, Dict{String,String}()
+        return packages, Dict(name => "registry resolution failed; evidence: $dir" for name in names)
     end
 
     data = TOML.parsefile(output)
+    get(data, "schema", "") == "pkgeval-win-resolve/2" || throw(ArgumentError("unsupported resolver protocol; evidence: $dir"))
     resolved = get(data, "results", Dict{String,Any}())
     errors = Dict{String,String}()
     updated = Package[]
@@ -181,7 +187,7 @@ end
 Resolve registry versions (unless `resolve=false`), record the Julia/registry
 identity and a host fingerprint, and write `plan.json`.
 """
-function plan_packages(config::WinConfiguration, packages::Vector{Package};
+function _locked_plan_packages(config::WinConfiguration, packages::Vector{Package};
                        plan_path::AbstractString, resolve::Bool=true,
                        julia::Union{Nothing,JuliaInstall}=nothing)
     validate_config(config)
@@ -224,4 +230,12 @@ function print_plan(io::IO, plan::Plan)
     end
     println(io, "Plan: ", plan.path)
     return nothing
+end
+
+plan_packages(config::WinConfiguration, args...; kwargs...) = with_root_lock(config; wait=true) do
+    _locked_plan_packages(config, args...; kwargs...)
+end
+
+ensure_registry(config::WinConfiguration, args...; kwargs...) = with_root_lock(config; wait=true) do
+    _locked_ensure_registry(config, args...; kwargs...)
 end

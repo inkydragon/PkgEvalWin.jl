@@ -26,6 +26,7 @@ end
 function main(args)
     length(args) == 2 || error("usage: julia resolve.jl <input.toml> <output.toml>")
     input = TOML.parsefile(args[1])
+    get(input, "schema", "") == "pkgeval-win-resolve/2" || error("unsupported resolver protocol")
     names = String.(get(input, "packages", String[]))
     registries = Pkg.Registry.reachable_registries()
     results = Dict{String,Any}()
@@ -54,9 +55,11 @@ function main(args)
                                  "version" => string(best[1]))
         end
     end
-    open(args[2], "w") do io
-        TOML.print(io, Dict("results" => results))
+    temp = args[2] * ".tmp"
+    open(temp, "w") do io
+        TOML.print(io, Dict("schema" => "pkgeval-win-resolve/2", "results" => results))
     end
+    Base.Filesystem.rename(temp, args[2])
 end
 
 main(ARGS)
