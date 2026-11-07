@@ -2,7 +2,7 @@
 
 在 Windows 上运行 PkgEval 风格包评测的独立实现。目标宿主是开发者 Windows 机器；包集合由用户手动提供；结果面向开发者阅读。
 
-**状态**：M1–M3 主体完成，差分模式已实现（精确 plan / fingerprint / `--cache` / 缓存维护 / diff）。完整依赖求解、baseline 复用、容器尚未实现。
+**状态**：M1–M3 主体完成，差分模式已实现（精确 plan / fingerprint / `--cache` / 缓存维护 / diff）。完整依赖求解、自动 baseline 缓存、容器尚未实现。
 
 - [架构设计（中文）](DESIGN.md)
 - [实现计划](PLAN.md)
@@ -42,18 +42,17 @@ julia --project bin/pkgeval-win.jl diff \
 - `run`：每作业独立 depot/home/tmp，`Pkg.add` 或 `Pkg.develop` → `Pkg.test`；Windows 默认 Job Object（内存/进程数/整棵进程树/超时/日志/非活动），`--jobs` 并发、`--retry N`、`--resume`、`--cache`；失败分类和 `summary.md`；
 - `collect`：从 run 目录读取失败包和日志尾部；
 - `diff`：baseline/candidate 两次评测，按 regression/new_skip/fixed/still_failing/version_changed/infra 分类，输出 `diff.md`/`diff.json`；`--baseline-run` 可复用已完成的 baseline；
-- fixture：Hello/Fail/NoTests，覆盖 pass/fail/load。
+- fixture：Hello/Fail/NoTests/Conditional，覆盖 pass/fail/load/diff。
 
-## 已知限制（M2）
+## 已知限制
 
 - `:local` 后端只强杀直接子进程，不限制内存/进程树；Windows 默认 `:jobobject`。
-- `plan` 不解析 registry 最新版本；实际版本在 run 后记录，`resolved=false`。
 - 默认每作业全新 depot；首次运行需要下载 registry，之后复用 `root/cache/depot`。
 - 不包含 TestEnv；`Pkg.test` 的预编译时间计入测试时长。
 - `input_output` 目前为 0（Job Object 的 `IoInfo` 在 Windows 上不可用），后续用进程树 I/O 补齐。
 - `plan` 的版本是“registry 中与当前 Julia 兼容的最新非 yanked 版本”，不是完整依赖求解；复杂包可能仍需在 run 时由 Pkg 重新求解。
 - `--cache` 目前是 slot depot 复用 + `--clean-cache` 复位，尚未做内容哈希校验/自动淘汰。
-- 差分当前每次都会重跑 baseline；baseline 结果复用尚未实现。
+- 差分默认会重跑 baseline；可用 `--baseline-run` 手动复用，自动 baseline 缓存尚未实现。
 - 容器、DataFrame/Nanosoldier 集成、agent skill 都是后续工作。
 
 ## 验证规模
@@ -61,4 +60,4 @@ julia --project bin/pkgeval-win.jl diff \
 - 单元/集成测试：Linux 62、Windows 68（Julia 1.10/1.11/1.13），含 diff regression/fixed/unchanged。
 - Windows 10 包 × 4 并发 soak（`--cache`）：8 passed、2 个真实 Windows 失败、0 基础设施错误、无残留进程；清单见 [`validation/soak-packages.txt`](validation/soak-packages.txt)。
 
-Windows 测试方法见 [`docs/windows-testing.md`](docs/windows-testing.md)；已在 Windows 11 + Julia 1.10.13/1.11.2/1.13.3 上跑通 60 个测试。
+Windows 测试方法见 [`docs/windows-testing.md`](docs/windows-testing.md)；已在 Windows 11 + Julia 1.10.13/1.11.2/1.13.3 上跑通 68 个测试。
