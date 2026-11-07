@@ -3,7 +3,8 @@
 > 状态：设计讨论稿（v0.2），只讨论设计，不含实现  
 > 日期：2026-11-06  
 > 参考基线：本地 `~/jl/PkgEval.jl`（master `ee0b6e83`，含 i686 支持）  
-> 关联讨论：[JuliaCI/PkgEval.jl#326 — Discussing a Windows backend for PkgEval](https://github.com/JuliaCI/PkgEval.jl/issues/326)
+> 关联讨论：[JuliaCI/PkgEval.jl#326 — Discussing a Windows backend for PkgEval](https://github.com/JuliaCI/PkgEval.jl/issues/326)  
+> 实现状态：M1（local backend / plan / run / summary / doctor）已落地，见 [`PLAN.md`](PLAN.md)；Job Object 后端是 M2。
 
 ## 设计输入（已确认）
 
