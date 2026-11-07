@@ -74,7 +74,7 @@ function main(args)
         if goal == :load
             Core.eval(Main, Meta.parse("using " * name))
         else
-            julia_args = String.(get(job, "julia_args", String[]))
+            julia_args = collect(String, get(job, "julia_args", Any[]))
             any(arg -> startswith(arg, "--check-bounds"), julia_args) ||
                 pushfirst!(julia_args, "--check-bounds=yes")
             Pkg.test(name; julia_args=Cmd(julia_args))

@@ -29,24 +29,12 @@ const REASON_MESSAGES = Dict{Symbol,String}(
 reason_message(reason::Symbol) = get(REASON_MESSAGES, reason, "unknown reason")
 
 function log_tail(log::AbstractString; lines::Integer=40, max_bytes::Integer=16_000)
-    text = String(log)
-    start = 1
-    count = 0
-    for i in lastindex(text):-1:firstindex(text)
-        if text[i] == '\n'
-            count += 1
-            if count >= lines
-                start = nextind(text, i)
-                break
-            end
-        end
-        start = i
-    end
-    tail = String(text[start:end])
-    if sizeof(tail) > max_bytes
-        bytes = Vector{UInt8}(codeunits(tail))
-        tail = String(bytes[end-max_bytes+1:end])
-    end
+    text = collect(eachline(IOBuffer(String(log))))
+    isempty(text) && return ""
+    first_line = max(1, length(text) - Int(lines) + 1)
+    tail = join(text[first_line:end], "\n")
+    # The cap is for display; count characters so we never cut a UTF-8 code point.
+    length(tail) > max_bytes && (tail = last(tail, Int(max_bytes)))
     return tail
 end
 

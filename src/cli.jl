@@ -7,7 +7,7 @@ Usage:
   pkgeval-win plan    --julia SPEC (--package NAME[@VER] | --packages-file FILE | --path DIR)
   pkgeval-win run     (--package NAME[@VER] | --packages-file FILE | --path DIR | --plan PLAN)
                       [--julia SPEC] [--root DIR] [--jobs N] [--time-limit 30m]
-                      [--memory 8GiB] [--goal test|load] [--keep] [--json]
+                      [--memory 8GiB] [--retry N] [--goal test|load] [--keep] [--json]
   pkgeval-win collect --run DIR [--only failed]
 
 Options:
@@ -18,7 +18,8 @@ Options:
   --root DIR                 state directory (default ~/.pkgevalwin)
   --jobs N                   planned concurrency (sequential in M1)
   --time-limit 30m           per-package wall clock
-  --memory 8GiB              per-package memory budget (recorded; enforced in M2)
+  --memory 8GiB              per-package memory budget
+  --retry N                  re-run packages that finish with :fail (default 0)
   --goal test|load           default test; load skips Pkg.test
   --json                     machine-readable doctor/plan output
   --keep                     keep job directories for debugging
@@ -26,8 +27,8 @@ Options:
 end
 
 const VALUE_OPTIONS = Set(["julia", "package", "packages-file", "path", "rev", "url",
-                           "root", "jobs", "time-limit", "memory", "goal", "threads",
-                           "name", "plan", "run", "only", "out"])
+                           "root", "jobs", "time-limit", "memory", "retry", "goal",
+                           "threads", "name", "plan", "run", "only", "out"])
 const FLAG_OPTIONS = Set(["json", "keep", "help", "skip-known-bad"])
 
 function parse_cli(args::Vector{String})
@@ -183,7 +184,8 @@ end
 function cmd_run(opts, flags)
     config = config_from_opts(opts, flags)
     packages = build_packages(opts)
-    report = evaluate(config, packages)
+    retry = something(tryparse(Int, something(opt(opts, "retry", nothing), "0")), 0)
+    report = evaluate(config, packages; retry)
     if "json" in flags
         print(read(joinpath(report.run_dir, "run.json"), String))
     else

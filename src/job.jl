@@ -13,6 +13,7 @@ Base.@kwdef struct Result
     log::String = ""
     log_path::Union{Missing,String} = missing
     infra::Bool = false
+    retries::Int = 0
 end
 
 Base.@kwdef struct RunReport
@@ -223,6 +224,7 @@ function result_dict(result::Result)
         "exitcode" => Int64(result.exitcode),
         "log_path" => result.log_path === missing ? nothing : result.log_path,
         "infra" => result.infra,
+        "retries" => result.retries,
     )
 end
 
@@ -246,7 +248,7 @@ end
 Run one package in a fresh job directory and classify the outcome.
 """
 function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString,
-                 julia::JuliaInstall; plan_entry=nothing)
+                 julia::JuliaInstall; plan_entry=nothing, attempt::Int=1)
     job_id = safe_name(pkg.name) * "-" * randstring(6)
     job_dir = joinpath(run_dir, "jobs", job_id)
     output_dir = joinpath(job_dir, "output")
@@ -283,7 +285,7 @@ function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString
         result = Result(; configuration=config.name, package=pkg.name,
                         status=:error, reason=:runner, infra=true,
                         log=log, wall_duration=0.0,
-                        log_path=missing)
+                        log_path=missing, retries=attempt - 1)
         write_json(joinpath(job_dir, "result.json"), result_dict(result))
         return result
     end
@@ -293,7 +295,7 @@ function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString
                         status=:error, reason=:runner, infra=true,
                         log="backend error: " * process.backend_error * "\n" * process.log,
                         wall_duration=process.wall_time,
-                        log_path=missing)
+                        log_path=missing, retries=attempt - 1)
         write_json(joinpath(job_dir, "result.json"), result_dict(result))
         return result
     end
@@ -329,7 +331,7 @@ function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString
                     input_output=process.io_bytes,
                     peak_rss=process.peak_memory,
                     exitcode=process.exitcode,
-                    log, log_path=log_name, infra)
+                    log, log_path=log_name, infra, retries=attempt - 1)
 
     write_json(joinpath(job_dir, "result.json"), result_dict(result))
     capture_registry(job_dir, config.root)

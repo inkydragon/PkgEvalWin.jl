@@ -1,15 +1,18 @@
 """
-    evaluate(config, packages; jobs=effective_jobs(config), run_dir=nothing)
+    evaluate(config, packages; jobs=effective_jobs(config), retry=0, run_dir=nothing)
 
-Run the requested packages and return a `RunReport`.  The M2 scheduler uses
-up to `jobs` asynchronous workers; each job has its own directory, depot and
-Job Object, so the jobs do not share writable state.
+Run the requested packages and return a `RunReport`.  Up to `jobs` asynchronous
+workers run concurrently; each job has its own directory, depot and Job Object,
+so jobs do not share writable state.  `retry` re-runs packages whose final
+status is `:fail` (never crashes or kills) with a fresh job directory.
 """
 function evaluate(config::WinConfiguration, packages::Vector{Package};
-                  jobs::Integer=effective_jobs(config), run_dir::Union{Nothing,String}=nothing)
+                  jobs::Integer=effective_jobs(config), retry::Integer=0,
+                  run_dir::Union{Nothing,String}=nothing)
     validate_config(config)
     isempty(packages) && throw(ArgumentError("no packages requested"))
     jobs > 0 || throw(ArgumentError("jobs must be positive"))
+    retry >= 0 || throw(ArgumentError("retry must be non-negative"))
 
     julia = resolve_julia(config)
     started_at = now()
@@ -24,17 +27,20 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
 
     results = Vector{Result}(undef, length(packages))
     print_lock = ReentrantLock()
-    function run_one(i)
+
+    function run_one(i::Int, attempt::Int)
         pkg = packages[i]
         lock(print_lock) do
-            println(stderr, "[", i, "/", length(packages), "] ", pkg.name, " ...")
+            println(stderr, "[", i, "/", length(packages), "] ", pkg.name,
+                    attempt == 1 ? " ..." : " retry ...")
         end
         result = try
-            run_job(config, pkg, run_dir, julia)
+            run_job(config, pkg, run_dir, julia; attempt)
         catch err
             log = "job failed to execute: $(sprint(showerror, err))\n"
             Result(; configuration=config.name, package=pkg.name,
-                   status=:error, reason=:runner, infra=true, log)
+                   status=:error, reason=:runner, infra=true, log,
+                   retries=attempt - 1)
         end
         results[i] = result
         lock(print_lock) do
@@ -43,22 +49,33 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
         end
     end
 
-    nworkers = min(Int(jobs), length(packages))
-    if nworkers == 1
-        for i in eachindex(packages)
-            run_one(i)
-        end
-    else
-        queue = Channel{Int}(length(packages))
-        for i in eachindex(packages)
-            put!(queue, i)
-        end
-        close(queue)
-        @sync for _ in 1:nworkers
-            @async for i in queue
-                run_one(i)
+    function run_indices(indices, attempt::Int)
+        isempty(indices) && return
+        nworkers = min(Int(jobs), length(indices))
+        if nworkers == 1
+            for i in indices
+                run_one(Int(i), attempt)
+            end
+        else
+            queue = Channel{Int}(length(indices))
+            for i in indices
+                put!(queue, Int(i))
+            end
+            close(queue)
+            @sync for _ in 1:nworkers
+                @async for i in queue
+                    run_one(i, attempt)
+                end
             end
         end
+    end
+
+    run_indices(eachindex(packages), 1)
+    for attempt in 2:(retry + 1)
+        failed = findall(r -> !r.infra && r.status == :fail, results)
+        isempty(failed) && break
+        @warn "retrying failed package(s)" count=length(failed) attempt
+        run_indices(failed, attempt)
     end
 
     finished_at = now()

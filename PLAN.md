@@ -1,7 +1,7 @@
 # PkgEvalWin.jl 实现计划
 
 > 依据：[`DESIGN.md`](DESIGN.md) v0.2（开发机、手动包列表、summary 优先、污染控制 + 可复现性）。
-> 状态：M1 + M2 Job Object/并发已实现；Windows 实机测试通过（2026-11-07）。retry/`--resume` 待做。本文件是执行清单，设计背景以 DESIGN.md 为准。
+> 状态：M1 + M2 Job Object/并发/retry 已实现；Windows 实机测试通过（2026-11-07）。`--resume` 待做。本文件是执行清单，设计背景以 DESIGN.md 为准。
 
 ## 0. 原则
 
@@ -73,7 +73,8 @@ JULIA_DEPOT_PATH=$PWD/.deps/depot julia --project bin/pkgeval-win.jl \
 - [x] `win32/process.jl`：CreateProcessW suspended + assign + resume，stdout/stderr 重定向
 - [x] `JobObjectBackend`：内存/进程数/时间/日志/非活动检测
 - [x] 批量队列/`--jobs`（并发已实现）
-- [ ] 重试/`--resume`
+- [x] 重试 `--retry N`（只重试 `:fail`；crash/kill 不重试）
+- [ ] `--resume`
 - [x] 清理：Job handle、工作目录重试基础（Job Object KILL_ON_JOB_CLOSE）
 - [ ] 更强的残留检测
 - [x] Windows 上 2 包 × 2 并发 + Job Object supervisor fixture 通过
@@ -83,12 +84,13 @@ JULIA_DEPOT_PATH=$PWD/.deps/depot julia --project bin/pkgeval-win.jl \
 ### 2.1 M2 验收结果（Windows 11 + Julia 1.13.3，经 WSL 调用）
 
 ```text
-Pkg.test(): 42 passed
+Julia 1.10.13 / 1.11.2 / 1.13.3（Windows 11）：Pkg.test() 42 passed each
 HelloPkg   PASS
 FailPkg    FAIL / test_failures
 NoTestsPkg LOAD
 Windows Job Object supervisor: 6 passed（timeout/log limit/inactivity）
 2 packages × --jobs 2: 并发执行通过
+FailPkg + --retry 1: 执行两次，结果 retries=1
 ```
 
 `input_output` 仍为 0：Windows Job Object 的 `IoInfo` 是保留字段，后续用
