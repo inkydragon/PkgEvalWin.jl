@@ -20,16 +20,14 @@ function host_identity(config::WinConfiguration)
                   "|", Sys.CPU_THREADS, "|", Int64(Sys.total_memory()), "|", config.backend)
 end
 
-is_diff_success(result::Result) = !result.infra && result.status in (:test, :load)
-
 function diff_status(baseline::Result, candidate::Result)
     (baseline.infra || candidate.infra) && return :infra
     if baseline.version !== missing && candidate.version !== missing &&
        baseline.version != candidate.version
         return :version_changed
     end
-    b = is_diff_success(baseline)
-    c = is_diff_success(candidate)
+    b = is_success(baseline)
+    c = is_success(candidate)
     if b && c
         return :unchanged
     elseif b && !c
@@ -256,11 +254,16 @@ function diff(baseline::WinConfiguration, candidate::WinConfiguration,
     host_identity(baseline) == host_identity(candidate) ||
         @warn "baseline and candidate host identity differ" baseline=host_identity(baseline) candidate=host_identity(candidate)
 
+    if baseline.cache_mode != :fresh || candidate.cache_mode != :fresh
+        @warn "diff uses fresh job depots so baseline/candidate caches cannot mask a regression"
+    end
+    baseline_config = WinConfiguration(baseline; cache_mode=:fresh)
+    candidate_config = WinConfiguration(candidate; cache_mode=:fresh)
     baseline_report = baseline_run === nothing ?
-        evaluate(baseline, packages; jobs, retry) :
-        load_run_report(baseline_run, baseline)
+        evaluate(baseline_config, packages; jobs, retry) :
+        load_run_report(baseline_run, baseline_config)
     # Pin the candidate to the exact versions the baseline resolved.
-    candidate_report = evaluate(candidate, baseline_report.packages; jobs, retry,
+    candidate_report = evaluate(candidate_config, baseline_report.packages; jobs, retry,
                                 resolve_versions=false)
     entries = compare_reports(baseline_report, candidate_report)
 

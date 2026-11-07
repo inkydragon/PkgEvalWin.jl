@@ -148,19 +148,3 @@ function package_from_path(path::AbstractString)
         path=dir,
     )
 end
-
-"""
-    package_spec(pkg) -> Pkg.Types.PackageSpec
-
-Convert a Package to the spec used by `Pkg.add`.  Path packages are handled
-separately by the runner with `Pkg.develop`.
-"""
-function package_spec(pkg::Package)
-    pkg.path === nothing || throw(ArgumentError("path packages must use Pkg.develop"))
-    spec = (; name=pkg.name)
-    pkg.uuid === nothing || (spec = merge(spec, (; uuid=pkg.uuid)))
-    pkg.version === nothing || (spec = merge(spec, (; version=pkg.version)))
-    pkg.url === nothing || (spec = merge(spec, (; url=pkg.url)))
-    pkg.rev === nothing || (spec = merge(spec, (; rev=pkg.rev)))
-    return Pkg.Types.PackageSpec(; spec...)
-end

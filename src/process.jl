@@ -19,8 +19,8 @@ end
     kill_process_tree(proc)
 
 Best-effort termination of the direct child and, on Windows, its process tree.
-The real tree-wide enforcement comes with the Job Object backend (M2); this
-keeps a timed-out M1 job from leaving a child test process behind on Windows.
+The Job Object backend provides real tree-wide enforcement; this is the
+local-backend fallback for Windows.
 """
 function kill_process_tree(proc)
     if Sys.iswindows()
@@ -44,9 +44,9 @@ end
 Run a child process with stdout/stderr redirected to `log_path`, enforcing a
 wall-clock timeout and a log-size limit by polling.
 
-This is the M1 local backend: it kills only the direct child.  The Windows Job
-Object backend (M2) will terminate the whole process tree and collect job
-accounting.
+This is the local backend: it kills the direct child (and, on Windows, uses
+`taskkill /T` as a best effort).  The Job Object backend is used on Windows for
+whole-tree termination and job accounting.
 """
 function run_captured(cmd::Cmd; env::Dict{String,String}=copy(ENV),
                       dir::AbstractString=pwd(), log_path::AbstractString,

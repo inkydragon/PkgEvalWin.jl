@@ -35,7 +35,8 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
         run_dir = run_dir === nothing ? joinpath(abspath(config.root), "runs", new_run_id()) :
                                         abspath(run_dir)
         plan_path = joinpath(run_dir, "plan.json")
-        plan = plan_packages(config, packages; plan_path, resolve=resolve_versions)
+        plan = plan_packages(config, packages; plan_path, resolve=resolve_versions,
+                             julia)
         for entry in plan.packages
             entry.error === nothing ||
                 @warn "could not resolve package version" package=entry.package.name error=entry.error

@@ -42,6 +42,18 @@ Base.@kwdef struct WinConfiguration
     keep_workdir::Bool = false
 end
 
+function WinConfiguration(config::WinConfiguration; kwargs...)
+    overrides = Dict{Symbol,Any}(kwargs)
+    values = Dict{Symbol,Any}()
+    for field in fieldnames(WinConfiguration)
+        values[field] = get(overrides, field, getfield(config, field))
+        delete!(overrides, field)
+    end
+    isempty(overrides) ||
+        throw(ArgumentError("unknown configuration fields: $(join(keys(overrides), ", "))"))
+    return WinConfiguration(; values...)
+end
+
 const GIB = Int64(2)^30
 const MIB = Int64(2)^20
 
@@ -108,6 +120,7 @@ function Base.show(io::IO, ::MIME"text/plain", config::WinConfiguration)
     println(io, "  backend:     ", config.backend)
     println(io, "  root:        ", config.root)
     println(io, "  goal:        ", config.goal)
+    println(io, "  cache:       ", config.cache_mode)
     println(io, "  jobs:        ", effective_jobs(config), " (configured: ", config.jobs, ")")
     println(io, "  memory:      ", Base.format_bytes(effective_memory_limit(config)),
             " (configured: ", config.memory_limit == 0 ? "auto" : Base.format_bytes(config.memory_limit), ")")

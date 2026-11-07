@@ -188,10 +188,11 @@ Resolve registry versions (unless `resolve=false`), record the Julia/registry
 identity and a host fingerprint, and write `plan.json`.
 """
 function plan_packages(config::WinConfiguration, packages::Vector{Package};
-                       plan_path::AbstractString, resolve::Bool=true)
+                       plan_path::AbstractString, resolve::Bool=true,
+                       julia::Union{Nothing,JuliaInstall}=nothing)
     validate_config(config)
     isempty(packages) && throw(ArgumentError("no packages requested"))
-    julia = resolve_julia(config)
+    julia = julia === nothing ? resolve_julia(config) : julia
 
     needs_registry = any(pkg -> _resolvable(pkg) && pkg.version === nothing, packages)
     if resolve && needs_registry

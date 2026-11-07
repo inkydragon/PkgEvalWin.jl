@@ -2,10 +2,11 @@
 
 在 Windows 上运行 PkgEval 风格包评测的独立实现。目标宿主是开发者 Windows 机器；包集合由用户手动提供；结果面向开发者阅读。
 
-**状态**：M1–M3 主体完成，差分模式已实现（精确 plan / fingerprint / `--cache` / 缓存维护 / diff）。完整依赖求解、自动 baseline 缓存、容器尚未实现。
+**状态**：M1–M4 已实现（精确 plan / fingerprint / `--cache` / 缓存维护 / diff）。完整依赖求解、自动 baseline 缓存、容器尚未实现。
 
 - [架构设计（中文）](DESIGN.md)
 - [实现计划](PLAN.md)
+- [代码评审与重构建议](docs/code-review.md)
 - [Issue #326 回复草稿（英文）](docs/issue-326-response.md)
 
 ## 快速开始
@@ -50,6 +51,8 @@ julia --project bin/pkgeval-win.jl diff \
 - 默认每作业全新 depot；首次运行需要下载 registry，之后复用 `root/cache/depot`。
 - 不包含 TestEnv；`Pkg.test` 的预编译时间计入测试时长。
 - `input_output` 目前为 0（Job Object 的 `IoInfo` 在 Windows 上不可用），后续用进程树 I/O 补齐。
+- 缓存清理没有跨进程文件锁；多进程同时 `cache clean`/run 可能竞争。
+- backend 抽象尚未落地；`run_job` 仍有 `if config.backend` 分支。
 - `plan` 的版本是“registry 中与当前 Julia 兼容的最新非 yanked 版本”，不是完整依赖求解；复杂包可能仍需在 run 时由 Pkg 重新求解。
 - `--cache` 目前是 slot depot 复用 + `--clean-cache` 复位，尚未做内容哈希校验/自动淘汰。
 - 差分默认会重跑 baseline；可用 `--baseline-run` 手动复用，自动 baseline 缓存尚未实现。

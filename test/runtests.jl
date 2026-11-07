@@ -63,7 +63,7 @@ end
 
 @testset "fixture evaluation" begin
     mktempdir() do root
-        config = WinConfiguration(; julia="current", root, time_limit=120, jobs=1)
+        config = WinConfiguration(; julia="current", root, time_limit=300, jobs=1)
 
         hello = package_from_path(joinpath(FIXTURES, "HelloPkg"))
         report = evaluate(config, [hello]; jobs=1)

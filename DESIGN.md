@@ -4,7 +4,7 @@
 > 日期：2026-11-06  
 > 参考基线：本地 `~/jl/PkgEval.jl`（master `ee0b6e83`，含 i686 支持）  
 > 关联讨论：[JuliaCI/PkgEval.jl#326 — Discussing a Windows backend for PkgEval](https://github.com/JuliaCI/PkgEval.jl/issues/326)  
-> 实现状态：M1–M3 + diff（精确 plan/fingerprint、local/Job Object、并发/retry/resume、`--cache`、baseline/candidate 差分）已落地，见 [`PLAN.md`](PLAN.md)。
+> 实现状态：M1–M4（精确 plan/fingerprint、local/Job Object、并发/retry/resume、`--cache`、baseline/candidate 差分）已落地；代码评审见 [`docs/code-review.md`](docs/code-review.md)，进度见 [`PLAN.md`](PLAN.md)。
 
 ## 设计输入（已确认）
 
@@ -1369,7 +1369,8 @@ packages = [Package(; name="Example"), Package(; name="JSON", version=v"0.21.4")
 report = evaluate(config, packages; jobs=4)   # 返回 RunReport
 result = evaluate_job(config, packages[1])    # 单作业
 
-# 后续：diff(; baseline=..., candidate=..., packages=...)
+# 差分
+# report = PkgEvalWin.diff(baseline_config, candidate_config, packages; jobs=4)
 ```
 
 返回：`RunReport`（含 `Vector{Result}`、summary 路径、日志索引、基础设施错误）；PkgEval 兼容 DataFrame 作为后续 `to_dataframe`。
@@ -1386,11 +1387,11 @@ v1 依赖尽量少：stdlib（`Pkg`、`TOML`、`Dates`、`Random`、`UUIDs`、`S
 | M1 单包 | `plan` + `:local` 后端 + runner + summary/日志 | 开发机上 `run --package Example` 通过；失败 fixture 分类正确；summary 可读 |
 | M2 手动批量 | 队列/`--jobs`/重试 + Job Object + 清理 | 10 包、`--jobs 4`、无管理员/无 Docker；无残留进程；summary 完整 |
 | M3 可复现 | `plan.json` 钉定 + fingerprint + `--resume` + 全局 env 隔离 | 同命令两次版本/status 一致；全局 `~/.julia` 无新增；`--resume` 跳过已完成 |
-| M4 缓存（可选） | `--cache` slot depot + 校验/清理 | 第二轮明显加速；`--clean-cache` 可复位；无跨作业污染 |
-| M5 差分/CI（可选） | `diff` + 可选容器后端 | 对真实 PR 产出可复现回归报告；容器 conformance 若做则通过 |
-| M6 集成（可选） | 稳定 JSON schema + `to_dataframe` + agent skill | 一个外部消费者/agent 能按文档完成 10 包任务 |
+| M4 缓存（已实现） | `--cache` slot depot + 校验/清理 | 第二轮明显加速；`--clean-cache` 可复位；无跨作业污染 |
+| M5 差分（已实现） | `diff` + baseline 复用 + 可选容器后端 | 对真实 PR 产出可复现回归报告；容器 conformance 若做则通过 |
+| M6 集成（未开始） | 稳定 JSON schema + `to_dataframe` + agent skill | 一个外部消费者/agent 能按文档完成 10 包任务 |
 
-每个里程碑都必须有**可执行的验收命令**，不能只写“实现完成”。M1–M3 是 v1 的最小闭环；M4+ 按实际需求推进，不阻塞开发者使用。
+每个里程碑都必须有**可执行的验收命令**，不能只写“实现完成”。M1–M4 + diff 已实现；M5 的容器部分与 M6 按实际需求推进。
 
 ### 9.1 第一个可运行切片的实现顺序
 
@@ -1400,7 +1401,7 @@ v1 依赖尽量少：stdlib（`Pkg`、`TOML`、`Dates`、`Random`、`UUIDs`、`S
 4. `LocalBackend`：直接起 Julia（不建 Job），打通 `job.toml` → 日志 → `result.json`。
 5. `summary.md` + 控制台表格：先让结果可读，再谈资源限制。
 6. `JobObjectBackend`：在 Local 的同一接口下加 Job Object、超时/日志/内存限制和清理。
-7. 最后才做 `--cache`、`diff`、容器、DataFrame 集成。
+7. 再逐步加入 `--cache`、`diff`、容器、DataFrame 集成（`--cache` 与 `diff` 已实现）。
 
 这个顺序保证每一步都有一个能手工验证的产物，而不是先搭一个“完整但跑不起来”的框架。
 

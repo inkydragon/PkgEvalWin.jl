@@ -30,17 +30,6 @@ Base.@kwdef struct RunReport
     registry_commit::Union{Nothing,String}
 end
 
-function status_message(status::Symbol)
-    status == :test && return "passed"
-    status == :load && return "loaded"
-    status == :fail && return "failed"
-    status == :crash && return "crashed"
-    status == :kill && return "killed"
-    status == :skip && return "skipped"
-    status == :error && return "infrastructure error"
-    return String(status)
-end
-
 is_success(r::Result) = !r.infra && r.status in (:test, :load)
 is_infra(r::Result) = r.infra || r.status == :error
 
@@ -94,11 +83,16 @@ Build a clean environment for the job.  The important part is that the
 developer's global depot/startup settings do not leak in: the job gets its own
 depot, home, temp and AppData directories.
 """
+function job_depot(config::WinConfiguration, job_dir::AbstractString,
+                   slot::Union{Nothing,Int})
+    return config.cache_mode == :slot && slot !== nothing ?
+        joinpath(abspath(config.root), "slots", string(slot), "depot") :
+        joinpath(job_dir, "depot")
+end
+
 function job_env(config::WinConfiguration, job_dir::AbstractString, julia::JuliaInstall;
                 slot::Union{Nothing,Int}=nothing)
-    depot = config.cache_mode == :slot && slot !== nothing ?
-            joinpath(abspath(config.root), "slots", string(slot), "depot") :
-            joinpath(job_dir, "depot")
+    depot = job_depot(config, job_dir, slot)
     home = joinpath(job_dir, "home")
     tmp = joinpath(job_dir, "tmp")
     appdata = joinpath(home, "AppData", "Roaming")
@@ -306,39 +300,39 @@ end
 
 function truncate_log(log::AbstractString, limit::Integer)
     sizeof(log) <= limit && return String(log)
-    bytes = Vector{UInt8}(codeunits(log))
-    return String(bytes[1:Int(limit)])
+    # Never cut a UTF-8 code point: thisind returns the start of the
+    # character containing the byte at `limit`.
+    cut = thisind(log, min(Int(limit), ncodeunits(log)))
+    return String(SubString(log, 1, cut))
 end
 
 """
-    run_job(config, pkg, run_dir, julia; plan_entry=nothing) -> Result
+    run_job(config, pkg, run_dir, julia; attempt=1, slot=nothing) -> Result
 
-Run one package in a fresh job directory and classify the outcome.
+Run one package in a fresh job directory and classify the outcome.  The job
+directory is removed in `finally` unless `config.keep_workdir` is set; slot
+depots are reused when `config.cache_mode == :slot`.
 """
 function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString,
-                 julia::JuliaInstall; plan_entry=nothing, attempt::Int=1,
+                 julia::JuliaInstall; attempt::Int=1,
                  slot::Union{Nothing,Int}=nothing)
     job_id = safe_name(pkg.name) * "-" * randstring(6)
     job_dir = joinpath(run_dir, "jobs", job_id)
     output_dir = joinpath(job_dir, "output")
     work_dir = joinpath(job_dir, "work")
-    for dir in (job_dir, output_dir, work_dir)
-        mkpath(dir)
-    end
-
     job_file = joinpath(job_dir, "job.toml")
-    write_job_file(job_file, config, pkg, output_dir, work_dir)
-
     log_name = safe_name(pkg.name) * "-" * job_id * ".log"
     log_path = joinpath(run_dir, "logs", log_name)
-    mkpath(dirname(log_path))
-    env = job_env(config, job_dir, julia; slot)
-    depot = config.cache_mode == :slot && slot !== nothing ?
-            joinpath(abspath(config.root), "slots", string(slot), "depot") :
-            joinpath(job_dir, "depot")
+    depot = job_depot(config, job_dir, slot)
 
-    process = try
-        if config.backend == :jobobject
+    try
+        for dir in (job_dir, output_dir, work_dir, dirname(log_path))
+            mkpath(dir)
+        end
+        write_job_file(job_file, config, pkg, output_dir, work_dir)
+        env = job_env(config, job_dir, julia; slot)
+
+        process = if config.backend == :jobobject
             run_jobobject(julia.path, runner_script(), job_file, log_path;
                           env, dir=work_dir, timeout=config.time_limit,
                           log_limit=config.log_limit,
@@ -350,70 +344,76 @@ function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString
             run_captured(cmd; env, dir=work_dir, log_path,
                          timeout=config.time_limit, log_limit=config.log_limit)
         end
-    catch err
-        # The runner itself could not be started; this is infrastructure, not
-        # a package result.
-        log = "failed to start job: $(sprint(showerror, err))\n"
-        result = Result(; configuration=config.name, package=pkg.name,
-                        status=:error, reason=:runner, infra=true,
-                        log=log, wall_duration=0.0,
-                        log_path=missing, retries=attempt - 1)
-        write_json(joinpath(job_dir, "result.json"), result_dict(result))
-        return result
-    end
 
-    if process.backend_error !== nothing
-        result = Result(; configuration=config.name, package=pkg.name,
-                        status=:error, reason=:runner, infra=true,
-                        log="backend error: " * process.backend_error * "\n" * process.log,
-                        wall_duration=process.wall_time,
-                        log_path=missing, retries=attempt - 1)
-        write_json(joinpath(job_dir, "result.json"), result_dict(result))
-        return result
-    end
+        if process.backend_error !== nothing
+            result = Result(; configuration=config.name, package=pkg.name,
+                            status=:error, reason=:runner, infra=true,
+                            log="backend error: " * process.backend_error * "\n" * process.log,
+                            wall_duration=process.wall_time,
+                            log_path=missing, retries=attempt - 1)
+        else
+            installed = read_bool(joinpath(output_dir, "installed"))
+            goal_text = read_text(joinpath(output_dir, "goal"))
+            goal = goal_text === nothing ? config.goal :
+                   (goal_text == "load" ? :load : :test)
+            version = read_version(joinpath(output_dir, "version"))
+            duration = read_float(joinpath(output_dir, "duration"))
 
-    installed = read_bool(joinpath(output_dir, "installed"))
-    goal_text = read_text(joinpath(output_dir, "goal"))
-    goal = goal_text === nothing ? config.goal :
-           (goal_text == "load" ? :load : :test)
-    version = read_version(joinpath(output_dir, "version"))
-    duration = read_float(joinpath(output_dir, "duration"))
+            status, reason, tags = classify(; exitcode=process.exitcode, log=process.log,
+                                            timed_out=process.timed_out,
+                                            log_limited=process.log_limited,
+                                            inactive=process.inactive,
+                                            installed=installed, goal=goal)
 
-    status, reason, tags = classify(; exitcode=process.exitcode, log=process.log,
-                                    timed_out=process.timed_out,
-                                    log_limited=process.log_limited,
-                                    inactive=process.inactive,
-                                    installed=installed, goal=goal)
+            if installed === missing && !process.timed_out && !process.log_limited &&
+               process.exitcode != 0 && isempty(strip(process.log))
+                status = :error
+                reason = :runner
+                infra = true
+            else
+                infra = false
+            end
 
-    # A complete absence of output plus a non-zero exit usually means the
-    # runner could not even start; keep this distinct from package failures.
-    infra = false
-    if installed === missing && !process.timed_out && !process.log_limited &&
-       process.exitcode != 0 && isempty(strip(process.log))
-        status = :error
-        reason = :runner
-        infra = true
-    end
+            log = truncate_log(process.log, config.log_limit)
+            duration = process.cpu_time > 0 ? process.cpu_time : duration
+            result = Result(; configuration=config.name, package=pkg.name,
+                            version, status, reason, tags,
+                            duration, wall_duration=process.wall_time,
+                            input_output=process.io_bytes,
+                            peak_rss=process.peak_memory,
+                            exitcode=process.exitcode,
+                            log, log_path=log_name, infra, retries=attempt - 1)
+        end
 
-    log = truncate_log(process.log, config.log_limit)
-    duration = process.cpu_time > 0 ? process.cpu_time : duration
-    result = Result(; configuration=config.name, package=pkg.name,
-                    version, status, reason, tags,
-                    duration, wall_duration=process.wall_time,
-                    input_output=process.io_bytes,
-                    peak_rss=process.peak_memory,
-                    exitcode=process.exitcode,
-                    log, log_path=log_name, infra, retries=attempt - 1)
-
-    write_json(joinpath(job_dir, "result.json"), result_dict(result))
-    capture_registry(depot, config.root)
-
-    if !config.keep_workdir
         try
-            rm(job_dir; recursive=true, force=true)
+            write_json(joinpath(job_dir, "result.json"), result_dict(result))
         catch err
-            @warn "could not remove job directory" job_dir exception=err
+            @warn "could not write job result" exception=err
+        end
+        return result
+    catch err
+        log = "job failed to execute: $(sprint(showerror, err))\n"
+        result = Result(; configuration=config.name, package=pkg.name,
+                        status=:error, reason=:runner, infra=true,
+                        log, wall_duration=0.0, log_path=missing,
+                        retries=attempt - 1)
+        try
+            write_json(joinpath(job_dir, "result.json"), result_dict(result))
+        catch
+        end
+        return result
+    finally
+        try
+            capture_registry(depot, config.root)
+        catch err
+            @warn "could not update registry cache" exception=err
+        end
+        if !config.keep_workdir
+            try
+                rm(job_dir; recursive=true, force=true)
+            catch err
+                @warn "could not remove job directory" job_dir exception=err
+            end
         end
     end
-    return result
 end

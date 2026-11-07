@@ -1,7 +1,7 @@
 # PkgEvalWin.jl 实现计划
 
 > 依据：[`DESIGN.md`](DESIGN.md) v0.2（开发机、手动包列表、summary 优先、污染控制 + 可复现性）。
-> 状态：M1–M3 主体完成，差分模式已实现（精确 plan/fingerprint/`--cache`/缓存维护/10×4 soak/diff）。完整依赖求解与缓存内容哈希待做。
+> 状态：M1–M4 已完成（精确 plan/fingerprint/`--cache`/缓存维护/10×4 soak/diff）。完整依赖求解、自动 baseline 缓存、缓存内容哈希待做。
 
 ## 0. 原则
 
@@ -11,7 +11,7 @@
 - Windows 专用代码用 `Sys.iswindows()` 隔离，非 Windows 上跳过；
 - 不在 v1 引入 DataFrames/HTTP；只用 stdlib + JSON3。
 
-## 1. M1：可运行的单包/小批量切片（当前）
+## 1. M1：可运行的单包/小批量切片（已完成）
 
 ### 1.1 仓库与骨架
 
@@ -138,14 +138,23 @@ ConditionalPkg：baseline PASS -> candidate FAIL/test_failures，分类 regressi
 同配置 diff -> unchanged，exit=0
 ```
 
-## 5. 后续（非 v1 必需）
+## 5. 代码质量 / 重构
+
+- [x] 代码评审文档：[`docs/code-review.md`](docs/code-review.md)
+- [x] `run_job` 统一 `finally` 清理、UTF-8 日志截断、diff 缓存隔离、Julia 探测复用
+- [ ] Backend 接口抽象
+- [ ] `job.jl` 拆分 + `format.jl` 去重
+- [ ] 缓存跨进程锁
+- [ ] 自动 baseline 缓存
+
+## 6. 后续（非 v1 必需）
 
 - [ ] 容器后端
 - [ ] `to_dataframe` / PkgEval 兼容视图
 - [ ] agent skill（`skills/pkgeval-win/SKILL.md`）
 - [ ] 全 registry / CI 农场
 
-## 6. 已知取舍
+## 7. 已知取舍
 
 - `plan` 现在解析 registry 精确版本；但只按 Julia compat 过滤，不做完整依赖求解，复杂包仍可能由 Pkg 在 run 时重新求解。
 - `--julia <version>` 先查 juliaup 安装目录；找不到就报错并提示用 `current`/本地路径；不自动下载（避免 M1 引入安装器）。
