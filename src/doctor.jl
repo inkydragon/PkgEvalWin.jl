@@ -89,6 +89,17 @@ function doctor(config::WinConfiguration; json::Bool=false)
     end
     push!(checks, Check("backend", backend_ok, backend_ok ? "info" : "error", backend_detail))
 
+    cache = try
+        cache_info(config)
+    catch err
+        nothing
+    end
+    if cache !== nothing
+        push!(checks, Check("cache", true, "info",
+            string(cache.slot_count, " slot depots, ", Base.format_bytes(cache.slot_bytes),
+                   "; free ", Base.format_bytes(cache.free_bytes))))
+    end
+
     if json
         payload = Dict{String,Any}("ok" => !any(c -> !c.ok && c.level == "error", checks),
                                    "checks" => check_dict.(checks),

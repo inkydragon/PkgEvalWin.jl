@@ -1,0 +1,12 @@
+# 10 packages used for the Windows 10x4 soak (2026-11-07).
+# Some are expected to fail on Windows; soak checks infrastructure/leaks.
+Example
+JSON@0.21.4
+Crayons
+OrderedCollections
+Compat
+Reexport
+Mocking
+TestSetExtensions
+Scratch
+Preferences

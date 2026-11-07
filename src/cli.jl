@@ -11,6 +11,7 @@ Usage:
                       [--cache] [--clean-cache] [--no-resolve]
   pkgeval-win run     --resume RUN_DIR [--retry-failed] [--jobs N]
   pkgeval-win collect --run DIR [--only failed]
+  pkgeval-win cache   [--clean] [--all] [--json]
 
 Options:
   --package NAME[@VERSION]   repeatable; also accepts rev=/url= key=value
@@ -27,6 +28,7 @@ Options:
   --cache                    reuse per-worker slot depots across runs
   --clean-cache              remove the slot depots before running
   --no-resolve               skip registry version resolution
+  --min-free-gb N            clean slot depots below this free-space floor (default 2)
   --goal test|load           default test; load skips Pkg.test
   --json                     machine-readable doctor/plan output
   --keep                     keep job directories for debugging
@@ -35,9 +37,10 @@ end
 
 const VALUE_OPTIONS = Set(["julia", "package", "packages-file", "path", "rev", "url",
                            "root", "jobs", "time-limit", "memory", "retry", "goal",
-                           "threads", "name", "plan", "resume", "run", "only", "out"])
+                           "threads", "name", "plan", "resume", "run", "only", "out",
+                           "min-free-gb"])
 const FLAG_OPTIONS = Set(["json", "keep", "help", "skip-known-bad", "retry-failed",
-                          "cache", "clean-cache", "no-resolve"])
+                          "cache", "clean-cache", "no-resolve", "clean", "all"])
 
 function parse_cli(args::Vector{String})
     opts = Dict{String,Vector{String}}()
@@ -199,7 +202,7 @@ function cmd_run(opts, flags)
     config = config_from_opts(opts, flags)
     packages = build_packages(opts)
     if "clean-cache" in flags
-        rm(joinpath(abspath(config.root), "slots"); recursive=true, force=true)
+        clean_slots!(config)
     end
     retry = something(tryparse(Int, something(opt(opts, "retry", nothing), "0")), 0)
     resume_dir = opt(opts, "resume", nothing)
@@ -237,6 +240,26 @@ function cmd_collect(opts, flags)
     return 0
 end
 
+function cmd_cache(opts, flags)
+    config = config_from_opts(opts, flags)
+    if "clean" in flags
+        clean_cache!(config; all=("all" in flags))
+    end
+    info = cache_info(config)
+    if "json" in flags
+        println(JSON3.write(Dict(
+            "root" => abspath(config.root),
+            "slot_count" => info.slot_count,
+            "slot_bytes" => info.slot_bytes,
+            "cache_bytes" => info.depots_bytes,
+            "free_bytes" => info.free_bytes,
+            "min_free_gb" => config.min_free_gb)))
+    else
+        print_cache_info(stdout, config)
+    end
+    return 0
+end
+
 function main(args::Vector{String}=ARGS)
     isempty(args) && (usage(stderr); return 3)
     command = args[1]
@@ -247,6 +270,7 @@ function main(args::Vector{String}=ARGS)
         command == "plan" && return cmd_plan(opts, flags)
         command == "run" && return cmd_run(opts, flags)
         command == "collect" && return cmd_collect(opts, flags)
+        command == "cache" && return cmd_cache(opts, flags)
         throw(ArgumentError("unknown command $(repr(command))"))
     catch err
         println(stderr, "pkgeval-win: ", sprint(showerror, err))

@@ -1,7 +1,7 @@
 # PkgEvalWin.jl 实现计划
 
 > 依据：[`DESIGN.md`](DESIGN.md) v0.2（开发机、手动包列表、summary 优先、污染控制 + 可复现性）。
-> 状态：M1 + M2 已完成；M3 的精确 plan/fingerprint/`--cache`/环境隔离已实现，缓存校验与完整依赖求解待做。Windows 实机测试通过（2026-11-07）。
+> 状态：M1–M3 主体完成（精确 plan/fingerprint/`--cache`/缓存维护/10×4 soak）。完整依赖求解与缓存内容哈希待做。
 
 ## 0. 原则
 
@@ -78,7 +78,7 @@ JULIA_DEPOT_PATH=$PWD/.deps/depot julia --project bin/pkgeval-win.jl \
 - [x] 清理：Job handle、工作目录重试基础（Job Object KILL_ON_JOB_CLOSE）
 - [ ] 更强的残留检测
 - [x] Windows 上 2 包 × 2 并发 + Job Object supervisor fixture 通过
-- [ ] 10 包 × 4 并发 soak
+- [x] 10 包 × 4 并发 soak
 - [x] Linux 用 LocalBackend 跑同一套 fixture
 
 ### 2.1 M2 验收结果（Windows 11，Julia 1.10/1.11/1.13，经 WSL 调用）
@@ -91,6 +91,11 @@ NoTestsPkg LOAD
 Windows Job Object supervisor: 6 passed（timeout/log limit/inactivity）
 2 packages × --jobs 2: 并发执行通过
 FailPkg + --retry 1: 执行两次，结果 retries=1
+
+10 包 × 4 并发（Windows 11 / Julia 1.13.3，--cache）：
+  8 passed, 2 genuine failures, 0 infra errors
+  ~4 min, no orphan Julia/cmd from the run
+  slot cache ~83 MiB
 ```
 
 `input_output` 仍为 0：Windows Job Object 的 `IoInfo` 是保留字段，后续用
@@ -103,12 +108,13 @@ FailPkg + --retry 1: 执行两次，结果 retries=1
 - [x] `--cache` slot depot（`--clean-cache` 复位）
 - [x] 全局环境隔离测试（`JULIA_*`/HOME/TMP 不泄漏，`~/.julia` 无新增）
 - [ ] 完整依赖求解（当前只按 Julia compat 过滤；复杂包可能仍需 Pkg resolver）
-- [ ] 缓存内容哈希校验/自动清理（目前是显式 `--clean-cache`）
+- [x] 轻量缓存校验、低磁盘自动清理 slot、`--clean-cache`/`cache clean`
+- [ ] 缓存内容哈希校验（当前只做可读性/可写性检查）
 
 ### 3.1 M3 验收结果
 
 ```text
-Linux + Windows：Pkg.test() 55 passed（Windows 1.13.3）
+Linux + Windows：Pkg.test() 60 passed（Windows 1.13.3）
 plan --package Example -> 0.5.5，plan.json 含 registry_commit/host_fingerprint
 run --cache 第二次 -> 4.6s（首次 16.9s）
 全局 depot 隔离测试通过

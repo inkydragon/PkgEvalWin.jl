@@ -24,6 +24,7 @@ Base.@kwdef struct WinConfiguration
     # Filesystem and cache
     root::String = joinpath(homedir(), ".pkgevalwin")
     cache_mode::Symbol = :fresh
+    min_free_gb::Float64 = 2.0
 
     # Environment and resources
     env::Vector{String} = String[]
@@ -88,6 +89,7 @@ function validate_config(config::WinConfiguration)
     config.process_limit > 0 || throw(ArgumentError("process_limit must be positive"))
     config.threads >= 1 || throw(ArgumentError("threads must be at least 1"))
     config.jobs >= 0 || throw(ArgumentError("jobs must be non-negative"))
+    config.min_free_gb >= 0 || throw(ArgumentError("min_free_gb must be non-negative"))
     isempty(config.root) && throw(ArgumentError("root must not be empty"))
     occursin('\0', config.root) && throw(ArgumentError("root must not contain NUL"))
     length(abspath(config.root)) > 220 &&

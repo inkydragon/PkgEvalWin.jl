@@ -15,6 +15,10 @@ function evaluate(config::WinConfiguration, packages::Vector{Package};
     isempty(packages) && throw(ArgumentError("no packages requested"))
     jobs > 0 || throw(ArgumentError("jobs must be positive"))
     retry >= 0 || throw(ArgumentError("retry must be non-negative"))
+    ensure_cache_space(config)
+    for problem in validate_cache(config)
+        @warn "cache check: $problem"
+    end
 
     julia = resolve_julia(config)
     started_at = now()

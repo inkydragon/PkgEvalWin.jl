@@ -50,4 +50,9 @@ julia --project bin/pkgeval-win.jl run --plan .pkgevalwin/plans/<plan>.json
 - `--cache` 目前是 slot depot 复用 + `--clean-cache` 复位，尚未做内容哈希校验/自动淘汰。
 - 容器、差分、DataFrame/Nanosoldier 集成、agent skill 都是后续工作。
 
-Windows 测试方法见 [`docs/windows-testing.md`](docs/windows-testing.md)；已在 Windows 11 + Julia 1.10.13/1.11.2/1.13.3 上跑通 55 个测试。
+## 验证规模
+
+- 单元/集成测试：Linux 54、Windows 60（Julia 1.10/1.11/1.13）。
+- Windows 10 包 × 4 并发 soak（`--cache`）：8 passed、2 个真实 Windows 失败、0 基础设施错误、无残留进程；清单见 [`validation/soak-packages.txt`](validation/soak-packages.txt)。
+
+Windows 测试方法见 [`docs/windows-testing.md`](docs/windows-testing.md)；已在 Windows 11 + Julia 1.10.13/1.11.2/1.13.3 上跑通 60 个测试。

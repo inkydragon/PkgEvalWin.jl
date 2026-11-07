@@ -139,4 +139,20 @@ end
     end
 end
 
+@testset "cache maintenance" begin
+    mktempdir() do root
+        config = WinConfiguration(; root, min_free_gb=0.0)
+        depot = joinpath(root, "slots", "1", "depot")
+        mkpath(depot)
+        write(joinpath(depot, "payload"), "x"^1024)
+        info = PkgEvalWin.cache_info(config)
+        @test info.slot_count == 1
+        @test info.slot_bytes >= 1024
+        @test isempty(PkgEvalWin.validate_cache(config))
+        @test PkgEvalWin.ensure_cache_space(config)
+        PkgEvalWin.clean_slots!(config)
+        @test !isdir(joinpath(root, "slots", "1"))
+    end
+end
+
 include("windows.jl")
