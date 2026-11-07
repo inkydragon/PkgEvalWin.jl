@@ -17,8 +17,9 @@ Base.@kwdef struct WinConfiguration
     # enumerates the whole registry in v1.
     registry::String = "master"
 
-    # v1 only implements the local backend.  JobObject is the next milestone.
-    backend::Symbol = :local
+    # Windows defaults to the Job Object backend; other platforms use the
+    # plain local backend.
+    backend::Symbol = Sys.iswindows() ? :jobobject : :local
 
     # Filesystem and cache
     root::String = joinpath(homedir(), ".pkgevalwin")
@@ -73,8 +74,10 @@ function validate_config(config::WinConfiguration)
     isempty(config.julia) && throw(ArgumentError("julia must not be empty"))
     config.goal in (:test, :load) ||
         throw(ArgumentError("unsupported goal $(config.goal); expected :test or :load"))
-    config.backend in (:local,) ||
-        throw(ArgumentError("backend $(config.backend) is not implemented yet; v1 supports :local"))
+    config.backend in (:local, :jobobject) ||
+        throw(ArgumentError("unsupported backend $(config.backend); expected :local or :jobobject"))
+    config.backend == :jobobject && !Sys.iswindows() &&
+        throw(ArgumentError("the :jobobject backend is only available on Windows"))
     config.cache_mode in (:fresh,) ||
         throw(ArgumentError("cache_mode $(config.cache_mode) is not implemented yet; v1 supports :fresh"))
     config.arch == string(Sys.ARCH) ||

@@ -1,7 +1,7 @@
 # PkgEvalWin.jl 实现计划
 
 > 依据：[`DESIGN.md`](DESIGN.md) v0.2（开发机、手动包列表、summary 优先、污染控制 + 可复现性）。
-> 状态：M1 已实现并通过本地测试（2026-11-07）；M2 待开始。本文件是执行清单，设计背景以 DESIGN.md 为准。
+> 状态：M1 + M2 Job Object/并发已实现；Windows 实机测试通过（2026-11-07）。retry/`--resume` 待做。本文件是执行清单，设计背景以 DESIGN.md 为准。
 
 ## 0. 原则
 
@@ -61,20 +61,38 @@ JULIA_DEPOT_PATH=$PWD/.deps/depot julia --project bin/pkgeval-win.jl \
 
 ### 1.4 M1 已知限制
 
-- `:local` 后端只做超时/日志 kill，不限制内存/进程树；Windows Job Object 是 M2。
+- `:local` 后端只做超时/日志 kill，不限制内存/进程树；Windows 默认使用 `:jobobject`。
 - `plan` 不解析 registry 最新版本；`version` 在 run 后从 `Pkg.dependencies()` 读回，`plan.json` 的 `resolved` 为 false（显式版本/本地路径除外）。
 - 默认每作业全新 depot；首次运行需要下载 registry，之后从 `root/cache/depot` 复用。
 - 不含 TestEnv；`Pkg.test` 的预编译时间计入测试时长。
 - `--json` 对 `run` 尚未导出额外格式（`run.json` 始终写）。
 
-## 2. M2：Job Object + 批量（下一步）
+## 2. M2：Job Object + 批量（主体已实现）
 
-- [ ] `win32/jobobject.jl`：CreateJobObject/limits/accounting/terminate
-- [ ] `win32/process.jl`：CreateProcessW suspended + assign + resume，stdout/stderr 重定向
-- [ ] `JobObjectBackend`：内存/进程数/时间/日志/非活动检测
-- [ ] 批量队列/`--jobs`/重试/`--resume`
-- [ ] 清理：Job handle、工作目录重试、残留检测
-- [ ] Windows 上 10 包 × 4 并发验收；Linux 用 LocalBackend 跑同一套 fixture
+- [x] `win32/jobobject.jl`：CreateJobObject/limits/accounting/terminate
+- [x] `win32/process.jl`：CreateProcessW suspended + assign + resume，stdout/stderr 重定向
+- [x] `JobObjectBackend`：内存/进程数/时间/日志/非活动检测
+- [x] 批量队列/`--jobs`（并发已实现）
+- [ ] 重试/`--resume`
+- [x] 清理：Job handle、工作目录重试基础（Job Object KILL_ON_JOB_CLOSE）
+- [ ] 更强的残留检测
+- [x] Windows 上 2 包 × 2 并发 + Job Object supervisor fixture 通过
+- [ ] 10 包 × 4 并发 soak
+- [x] Linux 用 LocalBackend 跑同一套 fixture
+
+### 2.1 M2 验收结果（Windows 11 + Julia 1.13.3，经 WSL 调用）
+
+```text
+Pkg.test(): 42 passed
+HelloPkg   PASS
+FailPkg    FAIL / test_failures
+NoTestsPkg LOAD
+Windows Job Object supervisor: 6 passed（timeout/log limit/inactivity）
+2 packages × --jobs 2: 并发执行通过
+```
+
+`input_output` 仍为 0：Windows Job Object 的 `IoInfo` 是保留字段，后续用
+`GetProcessIoCounters` + 进程树遍历补齐。
 
 ## 3. M3：可复现与缓存（后续）
 
@@ -96,5 +114,5 @@ JULIA_DEPOT_PATH=$PWD/.deps/depot julia --project bin/pkgeval-win.jl \
 
 - `plan` 先记录请求的 spec；精确版本在 `run` 后从 `Pkg.dependencies()` 读回，`plan.json` 标 `resolved=false`；M3 再做真正的解析钉定。
 - `--julia <version>` 先查 juliaup 安装目录；找不到就报错并提示用 `current`/本地路径；不自动下载（避免 M1 引入安装器）。
-- M1 的 `LocalBackend` 只用 `kill(proc)`，不保证子树；Windows 上 M2 用 Job Object 覆盖。
+- `:local` 只用 `kill(proc)`，不保证子树；Windows 的 `:jobobject` 用 `TerminateJobObject` 覆盖整棵树。
 - 不引入 TestEnv：直接 `Pkg.test`，预编译时间计入测试。

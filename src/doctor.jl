@@ -79,10 +79,15 @@ function doctor(config::WinConfiguration; json::Bool=false)
             "will be cleared for jobs: " * join(inherited, ", ")))
     end
 
-    push!(checks, Check("backend", config.backend == :local, config.backend == :local ? "info" : "error",
-        config.backend == :local ?
-        "local backend: no OS-level memory/process limits yet (Job Object is M2)" :
-        "unsupported backend $(config.backend)"))
+    backend_ok = config.backend == :local || (config.backend == :jobobject && Sys.iswindows())
+    backend_detail = if config.backend == :local
+        "local backend: no OS-level memory/process limits"
+    elseif config.backend == :jobobject && Sys.iswindows()
+        "Job Object backend: memory/process limits and process-tree termination"
+    else
+        "unsupported backend $(config.backend)"
+    end
+    push!(checks, Check("backend", backend_ok, backend_ok ? "info" : "error", backend_detail))
 
     if json
         payload = Dict{String,Any}("ok" => !any(c -> !c.ok && c.level == "error", checks),

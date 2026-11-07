@@ -59,6 +59,7 @@ inventing new reasons.
 """
 function classify(; exitcode::UInt32, log::AbstractString,
                   timed_out::Bool=false, log_limited::Bool=false,
+                  inactive::Bool=false,
                   installed::Union{Bool,Missing}=missing,
                   goal::Symbol=:test)
     tags = Symbol[]
@@ -68,6 +69,8 @@ function classify(; exitcode::UInt32, log::AbstractString,
         return (:kill, :time_limit, tags)
     elseif log_limited
         return (:kill, :log_limit, tags)
+    elseif inactive
+        return (:kill, :inactivity, tags)
     end
 
     if installed === false
@@ -94,7 +97,8 @@ function classify(; exitcode::UInt32, log::AbstractString,
     end
 
     # Log-based refinement, roughly in PkgEval's priority order.
-    if occursin("OutOfMemoryError", text) || occursin("cannot allocate memory", text)
+    if occursin("OutOfMemoryError", text) || occursin("ReadOnlyMemoryError", text) ||
+       occursin("cannot allocate memory", text)
         push!(tags, :oom)
         return (:kill, :resource_limit, tags)
     elseif occursin("StackOverflowError", text)

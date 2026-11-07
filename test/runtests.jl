@@ -31,7 +31,11 @@ end
     @test effective_jobs(config) >= 1
     @test effective_memory_limit(config) > 0
     @test_throws ArgumentError validate_config(WinConfiguration(; goal=:bogus))
-    @test_throws ArgumentError validate_config(WinConfiguration(; backend=:jobobject))
+    if Sys.iswindows()
+        @test validate_config(WinConfiguration(; backend=:jobobject)) isa WinConfiguration
+    else
+        @test_throws ArgumentError validate_config(WinConfiguration(; backend=:jobobject))
+    end
 end
 
 @testset "classifier" begin
@@ -83,3 +87,5 @@ end
         @test report.results[1].status == :load
     end
 end
+
+include("windows.jl")

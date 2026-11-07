@@ -2,8 +2,13 @@ struct ProcessResult
     exitcode::UInt32
     timed_out::Bool
     log_limited::Bool
+    inactive::Bool
     wall_time::Float64
+    cpu_time::Float64
+    peak_memory::Int64
+    io_bytes::Int64
     log::String
+    backend_error::Union{Nothing,String}
 end
 
 function as_u32(code)
@@ -98,5 +103,6 @@ function run_captured(cmd::Cmd; env::Dict{String,String}=copy(ENV),
         log = String(bytes[1:Int(log_limit)])
     end
     return ProcessResult(proc === nothing ? UInt32(1) : as_u32(proc.exitcode),
-                         timed_out, log_limited, time() - started, log)
+                         timed_out, log_limited, false, time() - started,
+                         0.0, 0, 0, log, nothing)
 end

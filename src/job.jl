@@ -190,15 +190,19 @@ function runner_script()
     return joinpath(dirname(@__DIR__), "runner", "main.jl")
 end
 
+const registry_lock = ReentrantLock()
+
 function capture_registry(job_dir::AbstractString, root::AbstractString)
     src = joinpath(job_dir, "depot", "registries")
     isdir(src) || return nothing
     dst = joinpath(abspath(root), "cache", "depot", "registries")
-    try
-        mkpath(dst)
-        cp(src, dst; force=true)
-    catch err
-        @warn "could not update registry cache" exception=err
+    lock(registry_lock) do
+        try
+            mkpath(dst)
+            cp(src, dst; force=true)
+        catch err
+            @warn "could not update registry cache" exception=err
+        end
     end
     return nothing
 end
@@ -259,10 +263,19 @@ function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString
     mkpath(dirname(log_path))
     env = job_env(config, job_dir, julia)
 
-    cmd = `$(julia.path) --startup-file=no --history-file=no --color=no $(runner_script()) $(job_file)`
     process = try
-        run_captured(cmd; env, dir=work_dir, log_path,
-                     timeout=config.time_limit, log_limit=config.log_limit)
+        if config.backend == :jobobject
+            run_jobobject(julia.path, runner_script(), job_file, log_path;
+                          env, dir=work_dir, timeout=config.time_limit,
+                          log_limit=config.log_limit,
+                          memory_limit=effective_memory_limit(config),
+                          process_limit=config.process_limit,
+                          inactivity_limit=config.inactivity_limit)
+        else
+            cmd = `$(julia.path) --startup-file=no --history-file=no --color=no $(runner_script()) $(job_file)`
+            run_captured(cmd; env, dir=work_dir, log_path,
+                         timeout=config.time_limit, log_limit=config.log_limit)
+        end
     catch err
         # The runner itself could not be started; this is infrastructure, not
         # a package result.
@@ -270,6 +283,16 @@ function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString
         result = Result(; configuration=config.name, package=pkg.name,
                         status=:error, reason=:runner, infra=true,
                         log=log, wall_duration=0.0,
+                        log_path=missing)
+        write_json(joinpath(job_dir, "result.json"), result_dict(result))
+        return result
+    end
+
+    if process.backend_error !== nothing
+        result = Result(; configuration=config.name, package=pkg.name,
+                        status=:error, reason=:runner, infra=true,
+                        log="backend error: " * process.backend_error * "\n" * process.log,
+                        wall_duration=process.wall_time,
                         log_path=missing)
         write_json(joinpath(job_dir, "result.json"), result_dict(result))
         return result
@@ -285,6 +308,7 @@ function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString
     status, reason, tags = classify(; exitcode=process.exitcode, log=process.log,
                                     timed_out=process.timed_out,
                                     log_limited=process.log_limited,
+                                    inactive=process.inactive,
                                     installed=installed, goal=goal)
 
     # A complete absence of output plus a non-zero exit usually means the
@@ -298,9 +322,12 @@ function run_job(config::WinConfiguration, pkg::Package, run_dir::AbstractString
     end
 
     log = truncate_log(process.log, config.log_limit)
+    duration = process.cpu_time > 0 ? process.cpu_time : duration
     result = Result(; configuration=config.name, package=pkg.name,
                     version, status, reason, tags,
                     duration, wall_duration=process.wall_time,
+                    input_output=process.io_bytes,
+                    peak_rss=process.peak_memory,
                     exitcode=process.exitcode,
                     log, log_path=log_name, infra)
 
