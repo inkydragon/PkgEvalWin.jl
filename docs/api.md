@@ -27,7 +27,7 @@ and plan paths. `DiffReport` contains both reports and comparison entries.
 | `name` | `"unnamed"` | Configuration label |
 | `julia` | `"current"` | Installed Julia selection |
 | `julia_args` | `String[]` | Arguments passed to the Julia subprocess launched by `Pkg.test` |
-| `arch` | `string(Sys.ARCH)` | Must match the controller architecture |
+| `arch` | `"auto"` | Probe the target executable; an explicit architecture must match. x64 Windows controllers also support `i686` targets |
 | `registry` | `"master"` | Existing default General-registry semantics; other values rejected |
 | `backend` | Windows: `:jobobject`; otherwise `:local` | Supervisor selection |
 | `root` | `joinpath(homedir(), ".pkgevalwin")` | State and cache directory |

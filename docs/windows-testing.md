@@ -70,3 +70,19 @@ statistics use peak Job memory, not RSS; unavailable I/O is `missing`.
 
 Dated test counts and nightly package outcomes belong in the
 [validation record](validation.md), rather than this workflow guide.
+
+## 32-bit Julia targets from a 64-bit controller
+
+Run the test driver with x64 Windows Julia and set the target executable:
+
+```powershell
+$env:PKGEVALWIN_TEST_X86_JULIA = 'D:\Julia32\bin\julia.exe'
+& 'D:\Julia64\bin\julia.exe' --startup-file=no --project=. -e 'using Pkg; Pkg.test()'
+exit $LASTEXITCODE
+```
+
+This opt-in suite checks target architecture detection, explicit architecture
+mismatches, a package test asserting `Sys.WORD_SIZE == 32`, package-level
+resume, and Job Object timeout, memory, process-count, and policy-error paths.
+It also checks descendant cleanup after timeout and policy exceptions. The
+controller remains 64-bit. This does not validate running PkgEvalWin inside 32-bit Julia.

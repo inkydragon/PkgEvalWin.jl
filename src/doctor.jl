@@ -47,7 +47,7 @@ function doctor(config::WinConfiguration; json::Bool=false)
     end
     if julia !== nothing
         push!(checks, Check("julia", true, "info",
-            string(julia.version, " (", julia.commit, ") at ", julia.path)))
+            string(julia.version, " (", julia.arch, ", ", julia.commit, ") at ", julia.path)))
     end
 
     root = abspath(expanduser(config.root))

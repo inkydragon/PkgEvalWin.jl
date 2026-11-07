@@ -17,9 +17,14 @@ evaluated packages.
 `--julia` accepts `current` (the default), a local executable, an installation
 directory, or an already installed version found through juliaup. Automatic
 release, nightly, and PR downloads are not implemented. To evaluate a nightly
-or local build, pass its executable path. Configuration currently requires
-`arch` to match the controller's `Sys.ARCH`; cross-architecture scheduling is
-not a supported interface.
+or local build, pass its executable path.
+
+The target architecture is probed from the executable. A 64-bit Windows
+controller can evaluate 32-bit (`i686`) Julia: pass the 32-bit executable
+path with `--julia`. The API also accepts `arch="i686"` to require that
+architecture. Other cross-architecture combinations are unsupported. Job
+Object limits are enforced by the 64-bit controller; a 32-bit process still
+has its own address-space limits.
 
 ## Package inputs
 

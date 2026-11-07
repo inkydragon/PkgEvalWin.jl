@@ -11,7 +11,7 @@ Base.@kwdef struct WinConfiguration
     # a version string (resolved through juliaup), or a future remote spec.
     julia::String = "current"
     julia_args::Vector{String} = String[]
-    arch::String = string(Sys.ARCH)
+    arch::String = "auto"
 
     # Registry is only used for UUID/version resolution; PkgEvalWin never
     # enumerates the whole registry in v1.
@@ -82,6 +82,9 @@ function effective_jobs(config::WinConfiguration)
     return min(4, by_cpu, by_mem)
 end
 
+supported_target_arch(arch::AbstractString) = arch == string(Sys.ARCH) ||
+    (Sys.iswindows() && Sys.ARCH == :x86_64 && arch == "i686")
+
 function validate_config(config::WinConfiguration)
     isempty(strip(config.julia)) && throw(ArgumentError("julia must not be empty"))
     config.goal in (:test, :load) ||
@@ -92,7 +95,7 @@ function validate_config(config::WinConfiguration)
         throw(ArgumentError("the :jobobject backend is only available on Windows"))
     config.cache_mode in (:fresh, :slot) ||
         throw(ArgumentError("unsupported cache_mode $(config.cache_mode); expected :fresh or :slot"))
-    config.arch == string(Sys.ARCH) ||
+    (config.arch == "auto" || supported_target_arch(config.arch)) ||
         throw(ArgumentError("target architecture $(config.arch) is not supported on $(Sys.MACHINE)"))
     config.registry == "master" || throw(ArgumentError("only the default registry is supported"))
     for (name, value) in ((:time_limit, config.time_limit), (:inactivity_limit, config.inactivity_limit), (:min_free_gb, config.min_free_gb))

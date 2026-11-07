@@ -67,6 +67,28 @@ implementation that produced the records. The stability implementation was
 split into commits `674140d`, `43397e3`, `4aa0889`, and `1b5c814`; `aea8ac9`
 recorded its documentation.
 
+## x64 controller with i686 Julia: 2026-11-07
+
+Native Windows Julia 1.13.3 (x64) drove Julia 1.13.3 (i686). The focused
+cross-architecture suite passed 29 assertions: executable probing, explicit
+architecture validation, package testing with a 32-bit word-size assertion,
+package-level resume, Job Object resource limits, and descendant cleanup on
+timeout and policy exceptions. A further 2 assertions verified juliaup
+selection of explicit i686 and default x64 installations. Candidate-failure
+regressions passed 8 assertions each on Linux and Windows. The process-limit
+check confirmed runner startup and compared child startup at limits 3 and 2.
+Linux and native
+Windows full suites exited `0` before these review fixes; the targeted suites
+were rerun after the fixes. The final process census found only the
+pre-existing user Julia session. Local logs and source identities are retained
+under `.pkgevalwin/validation/crossarch-20261107/` (ignored by Git).
+
+The package fixture had no external dependencies and used a local registry
+stub to avoid network bootstrap. These checks cover the controller/runner
+boundary, not general compatibility of third-party packages with i686. No
+32-bit controller was tested. Reproduction is described in
+[Native Windows testing](windows-testing.md#32-bit-julia-targets-from-a-64-bit-controller).
+
 ## Earlier milestones
 
 The superseded M1-M4 plan recorded a ten-package, four-worker Windows soak on

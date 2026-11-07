@@ -32,9 +32,12 @@ function _juliaup_roots()
     return unique(filter(isdir, roots))
 end
 
-function _find_juliaup(spec::AbstractString)
+function _find_juliaup(spec::AbstractString, arch::AbstractString="auto";
+                       roots=_juliaup_roots(), probe=_probe_julia)
     spec = startswith(spec, "v") ? spec[2:end] : spec
-    for root in _juliaup_roots()
+    fallback = nothing
+    failures = String[]
+    for root in roots
         entries = try
             readdir(root)
         catch
@@ -44,9 +47,25 @@ function _find_juliaup(spec::AbstractString)
         sort!(matches; rev=true)
         for name in matches
             exe = _julia_executable(joinpath(root, name))
-            exe === nothing || return exe
+            exe === nothing && continue
+            target_arch = try
+                probe(exe).arch
+            catch err
+                err isa InterruptException && rethrow()
+                push!(failures, "$exe: $(sprint(showerror, err))")
+                continue
+            end
+            supported_target_arch(target_arch) || continue
+            if arch == target_arch || (arch == "auto" && target_arch == string(Sys.ARCH))
+                return exe
+            end
+            arch == "auto" && fallback === nothing && (fallback = exe)
         end
     end
+    fallback !== nothing && return fallback
+    isempty(failures) || throw(ArgumentError(
+        "no usable Julia installation matched $(repr(spec)) for $arch; probe failures:\n" *
+        join(failures, "\n")))
     return nothing
 end
 
@@ -56,6 +75,7 @@ function _probe_julia(path::AbstractString)
     out = try
         read(cmd, String)
     catch err
+        err isa InterruptException && rethrow()
         throw(ArgumentError("failed to run Julia at $(path): $(sprint(showerror, err))"))
     end
     parts = split(strip(out), '|')
@@ -99,7 +119,7 @@ function resolve_julia(config::WinConfiguration)
             "julia=$(spec) requires downloading a build, which this v1 slice does not do yet; " *
             "use julia=\"current\", a local path, or a version installed through juliaup"))
     else
-        _find_juliaup(spec)
+        _find_juliaup(spec, config.arch)
     end
 
     path === nothing &&
@@ -108,5 +128,9 @@ function resolve_julia(config::WinConfiguration)
             "a local julia directory/executable, or install that version with juliaup"))
 
     probe = _probe_julia(path)
+    supported_target_arch(probe.arch) ||
+        throw(ArgumentError("target Julia architecture $(probe.arch) is not supported by $(Sys.MACHINE)"))
+    (config.arch == "auto" || config.arch == probe.arch) ||
+        throw(ArgumentError("requested architecture $(config.arch) does not match target Julia architecture $(probe.arch)"))
     return JuliaInstall(path, probe.version, probe.commit, probe.arch, spec)
 end

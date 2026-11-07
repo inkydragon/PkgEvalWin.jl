@@ -3,6 +3,7 @@ using Test
 
 const FIXTURES = joinpath(@__DIR__, "fixtures")
 
+include("julia_selection.jl")
 include("stability.jl")
 include("policy_contracts.jl")
 include("final_contracts.jl")
@@ -33,6 +34,10 @@ end
 @testset "configuration" begin
     config = WinConfiguration()
     @test config.julia == "current"
+    @test config.arch == "auto"
+    @test_throws ArgumentError validate_config(WinConfiguration(; arch="invalid"))
+    @test PkgEvalWin.resolve_julia(config).arch == string(Sys.ARCH)
+    @test_throws ArgumentError PkgEvalWin.resolve_julia(WinConfiguration(; arch="invalid"))
     @test config.goal == :test
     @test effective_jobs(config) >= 1
     @test effective_memory_limit(config) > 0
