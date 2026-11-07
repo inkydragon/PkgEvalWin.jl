@@ -1,5 +1,10 @@
 # Draft response for issue #326
 
+Historical discussion draft retained from the initial design. Proposed APIs,
+backends, and platform assumptions below are not current implementation
+promises. See [Architecture](../architecture.md), [Roadmap](../roadmap.md), and
+[Usage](../usage.md) for the maintained interface.
+
 > This is a draft discussion comment, not a final decision. It is intentionally
 > concrete about the Windows constraints and the proposed first milestone, so
 > that the thread can converge on scope before implementation starts.

@@ -1,61 +1,72 @@
-# Running the tests on Windows from WSL
+# Native Windows testing
 
-The development shell may be WSL while the target is native Windows Julia.
-WSL can invoke the Windows `julia.exe` directly; the main gotcha is that the
-WSL current directory is a UNC path (`\\wsl.localhost\...`), which `cmd.exe`
-and some Windows tools do not support. Use a Windows-side checkout and Windows
-paths for `--project`/`--path`.
+Use native Windows Julia to measure Windows behavior. Running Linux Julia in
+WSL exercises the local backend instead of Windows Job Objects.
 
-```sh
-WIN_JULIA=/mnt/d/env/julia/.julia/juliaup/julia-1.13.3+0.x64.w64.mingw32/bin/julia.exe
-WIN_REPO=/mnt/d/env/julia/PkgEvalWin-test          # Windows: D:\env\julia\PkgEvalWin-test
+## PowerShell 7
 
-# Copy the working tree to the Windows side (exclude Linux depots).
-rsync -a --delete \
-  --exclude=.git --exclude=.deps --exclude=.test-root --exclude=Manifest.toml \
-  ./ "$WIN_REPO/"
+Save the following as a PowerShell script, adjusting the checkout and Julia
+paths to your installation:
 
-# Run the native Windows test suite.
-"$WIN_JULIA" --startup-file=no --project=D:/env/julia/PkgEvalWin-test \
-  -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+```powershell
+$ErrorActionPreference = 'Stop'
+Set-Location 'D:\src\PkgEvalWin.jl'
+$julia = 'D:\Julia\bin\julia.exe'
+$PSVersionTable.PSVersion
+& $julia --startup-file=no -e 'using InteractiveUtils; versioninfo(verbose=true)'
+if ($LASTEXITCODE -ne 0) { throw 'Julia identity probe failed' }
+& $julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+$testExit = $LASTEXITCODE
+Write-Output "Pkg.test exit code: $testExit"
+exit $testExit
 ```
 
-The suite covers:
+Record the executable identity, command, exit code, and stdout/stderr. For
+longer validation, use `Start-Transcript`/`Stop-Transcript` and keep a separate
+result directory for each run. Preserve a source hash list if deploying a copy
+of the working tree.
 
-- package spec parsing and configuration;
-- local fixture evaluation (Hello/Fail/NoTests);
-- Windows-only Job Object supervisor tests:
-  - timeout (`TerminateJobObject`);
-  - log limit;
-  - inactivity detection;
-  - memory/process limits, policy exceptions, and descendant cleanup;
-- diff regression/unchanged classification (`ConditionalPkg` fixture);
-- durable attempts, forced host termination, resume, retries, cross-process locks,
-  cache publication failures, protocol rejection, and CLI/resource validation.
+## Launch from WSL
 
-`Pkg.test` on Windows uses `:jobobject`; Linux uses `:local`. The stability
-refactor passed package tests on Linux and native Windows with Julia 1.13.3,
-plus targeted policy, cache, UTF-8, and protocol checks on both platforms.
-PowerShell 7.6.9 drove the native validation.
-
-The four-package nightly run used Julia 1.15.0-DEV.448 (`6b6a1fee`):
-IntervalArithmetic, SetRounding, and IRTools passed; JuliaInterpreter reported
-2 code-coverage test failures, retaining the child precompile diagnostic as a
-tag. No real-package baseline ran. Attempt records, phases, logs, manifests,
-and source hashes are retained locally under
-`.pkgevalwin/validation/stability-20261107/`. No validation processes remained.
-
-Nightly execution used a frozen source snapshot. Final resolver/cache protocol
-guards were checked separately on both platforms, and the final resolver chose
-the identical four package identities. See the local `verification.json` for
-these validation boundaries.
-
-The CI workflow defines Windows/Ubuntu jobs for Julia 1.10 and 1.12; those CI
-jobs were not run as part of this local validation.
-
-If `julia.exe` is not on the Windows PATH, invoke it through PowerShell:
+`cmd.exe` and some package tools cannot use a WSL UNC path as their working
+directory. Copy into a dedicated Windows-side directory and have PowerShell
+change to its Windows path before starting Julia.
 
 ```sh
-/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe \
-  -NoProfile -Command '& "D:\env\julia\.julia\juliaup\julia-1.13.3+0.x64.w64.mingw32\bin\julia.exe" --version'
+# Choose a dedicated destination and adjust these example paths.
+WIN_REPO=/mnt/d/src/PkgEvalWin.jl
+mkdir -p "$WIN_REPO"
+rsync -a --exclude=.git --exclude=.deps --exclude=.test-root \
+  --exclude=.pkgevalwin --exclude=Manifest.toml ./ "$WIN_REPO/"
 ```
+
+Save the script above as `D:\src\test-pkgevalwin.ps1`, then invoke
+PowerShell 7 from WSL:
+
+```sh
+'/mnt/c/Program Files/PowerShell/7/pwsh.exe' -NoProfile -File 'D:\src\test-pkgevalwin.ps1'
+```
+
+If PowerShell 7 is installed through WindowsApps, use that installation's
+`pwsh.exe` path instead. The copied checkout has its own dependency manifest;
+do not reuse a Linux-generated manifest as an assumed Windows validation
+control. Copying without deletion also avoids removing files from an existing
+destination; use a fresh destination when you need an exact source snapshot.
+
+## What to inspect
+
+Run the complete suite, including the Windows-only supervisor cases listed in
+[Testing](testing.md). Verify that an intentional FailPkg failure is reported
+as a package result and that passing fixtures actually reach `finished`.
+
+After a manual package run, read `summary.md` and each unsuccessful attempt's
+phase, result, exception, and log. Check process cleanup against a process
+census taken before the run; preserve unrelated Julia sessions. Account for
+Windows file-handle release delays when checking workdir cleanup.
+
+Use a short writable root if path warnings appear. Job Objects do not require
+Docker and do not turn package evaluation into a security sandbox. Resource
+statistics use peak Job memory, not RSS; unavailable I/O is `missing`.
+
+Dated test counts and nightly package outcomes belong in the
+[validation record](validation.md), rather than this workflow guide.
