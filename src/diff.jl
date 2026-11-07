@@ -4,7 +4,11 @@ struct DiffEntry
     candidate::Result
     status::Symbol
     note::String
+    version_changed::Bool
 end
+
+DiffEntry(package, baseline, candidate, status, note) =
+    DiffEntry(package, baseline, candidate, status, note, !isequal(baseline.version, candidate.version))
 
 struct DiffReport
     baseline::RunReport
@@ -20,10 +24,6 @@ end
 
 function diff_status(baseline::Result, candidate::Result)
     (baseline.infra || candidate.infra) && return :infra
-    if baseline.version !== missing && candidate.version !== missing &&
-       baseline.version != candidate.version
-        return :version_changed
-    end
     b = is_success(baseline)
     c = is_success(candidate)
     if b && c
@@ -156,7 +156,7 @@ function write_diff_markdown(report::DiffReport)
         isempty(fixed) ? println(io, "None.") :
             [println(io, "- ", e.package, " (", e.note, ")") for e in fixed]
 
-        changed = filter(e -> e.status == :version_changed, report.entries)
+        changed = filter(e -> !isequal(e.baseline.version, e.candidate.version), report.entries)
         println(io)
         println(io, "## Version changes")
         println(io)
@@ -176,7 +176,7 @@ end
 function write_diff_json(report::DiffReport)
     counts = diff_counts(report.entries)
     data = Dict{String,Any}(
-        "schema" => "pkgeval-win-diff/1",
+        "schema" => "pkgeval-win-diff/2",
         "baseline" => Dict{String,Any}(
             "run_dir" => report.baseline.run_dir,
             "julia" => string(report.baseline.julia.version),
@@ -196,6 +196,7 @@ function write_diff_json(report::DiffReport)
             "package" => entry.package,
             "status" => string(entry.status),
             "note" => entry.note,
+            "version_changed" => entry.version_changed,
             "baseline" => result_dict(entry.baseline),
             "candidate" => result_dict(entry.candidate)) for entry in report.entries],
     )
@@ -243,13 +244,14 @@ versions resolved for the baseline.  The return value contains the two runs and
 a per-package comparison; `diff_exitcode(report)` is 1 for regressions and 2
 for infrastructure errors.
 """
-function diff(baseline::WinConfiguration, candidate::WinConfiguration,
+function _diff(baseline::WinConfiguration, candidate::WinConfiguration,
               packages::Vector{Package};
               jobs::Integer=effective_jobs(baseline), retry::Integer=0,
               dir::Union{Nothing,String}=nothing,
               baseline_run::Union{Nothing,String}=nothing,
               refresh_baseline::Bool=false,
-              use_baseline_cache::Bool=true)
+              use_baseline_cache::Bool=true, classifier=default_classifier,
+              inactivity_check=default_inactivity_check)
     isempty(packages) && throw(ArgumentError("no packages requested"))
     host_identity(baseline) == host_identity(candidate) ||
         @warn "baseline and candidate host identity differ" baseline=host_identity(baseline) candidate=host_identity(candidate)
@@ -265,16 +267,16 @@ function diff(baseline::WinConfiguration, candidate::WinConfiguration,
         load_run_report(baseline_run, baseline_config)
     elseif use_baseline_cache
         report, hit, key = baseline_cached_report(baseline_config, packages;
-                                                  jobs, retry, refresh=refresh_baseline)
+                                                  jobs, retry, refresh=refresh_baseline, classifier, inactivity_check)
         baseline_cache_hit = hit
         baseline_cache_key_value = key
         report
     else
-        evaluate(baseline_config, packages; jobs, retry)
+        evaluate(baseline_config, packages; jobs, retry, classifier, inactivity_check)
     end
     # Pin the candidate to the exact versions the baseline resolved.
     candidate_report = evaluate(candidate_config, baseline_report.packages; jobs, retry,
-                                resolve_versions=false)
+                                resolve_versions=false, classifier, inactivity_check)
     entries = compare_reports(baseline_report, candidate_report)
 
     diff_dir = dir === nothing ?
@@ -286,4 +288,14 @@ function diff(baseline::WinConfiguration, candidate::WinConfiguration,
     write_diff_markdown(report)
     write_diff_json(report)
     return report
+end
+
+function diff(baseline::WinConfiguration, candidate::WinConfiguration, packages::Vector{Package}; kwargs...)
+    # Stable acquisition order also supports callers using different roots.
+    configs = sort([baseline, candidate]; by=c -> abspath(c.root))
+    with_root_lock(configs[1]) do
+        with_root_lock(configs[2]) do
+            _diff(baseline, candidate, packages; kwargs...)
+        end
+    end
 end

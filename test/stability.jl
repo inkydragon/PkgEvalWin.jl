@@ -65,6 +65,7 @@ end
         @test all(c -> isabspath(c.log_path) && isdir(c.evidence_path), contexts)
         @test isfile(joinpath(report.run_dir, "attempts", pkg.name, "000001", "result.json"))
         @test isfile(joinpath(report.run_dir, r.evidence_path, "Manifest.toml"))
+        @test !PW.cacheable_run(report)
         # Summary loss cannot erase committed attempts.
         rm(joinpath(report.run_dir, "run.json"))
         @test PW.is_success(only(PW.load_run_report(report.run_dir, cfg).results))
@@ -101,6 +102,63 @@ end
     end
 end
 
+@testset "cache key order and diff outcome" begin
+    cfg = WinConfiguration(root=mktempdir())
+    pkg = package_from_path(joinpath(FIXTURES, "NoTestsPkg"))
+    key(c; kwargs...) = PW.baseline_cache_key(c, [pkg]; kwargs...)
+    @test key(WinConfiguration(cfg; julia_args=["a", "b"])) != key(WinConfiguration(cfg; julia_args=["b", "a"]))
+    @test key(cfg) != key(WinConfiguration(cfg; log_limit=123))
+    @test key(cfg) != key(cfg; retry=1)
+    a = Result(configuration="a", package="P", status=:test, version=v"1")
+    b = Result(configuration="b", package="P", status=:fail, version=v"2")
+    @test PW.diff_status(a, b) == :regression
+    @test PW.DiffEntry("P", a, b, :regression, "version changed").version_changed
+end
+
+@testset "cross-process root locking" begin
+    mktempdir() do root
+        project = dirname(@__DIR__)
+        worker = joinpath(@__DIR__, "lock_worker.jl")
+        command(dir, mode) = `$(Base.julia_cmd()) --startup-file=no --project=$project $worker $dir $mode`
+        log = open(joinpath(root, "workers.log"), "w")
+        holders = Base.Process[]
+        try
+            holder = run(pipeline(command(root, "hold"); stdout=log, stderr=log); wait=false)
+            push!(holders, holder)
+            @test timedwait(() -> isfile(joinpath(root, "held")), 45.) == :ok
+            waiter = run(pipeline(command(root, "enter"); stdout=log, stderr=log); wait=false)
+            push!(holders, waiter)
+            cleaner = run(pipeline(command(root, "clean"); stdout=log, stderr=log); wait=false)
+            push!(holders, cleaner)
+            wait(cleaner)
+            @test success(cleaner)
+            @test !isfile(joinpath(root, "entered"))
+            # Another root can enter while this root is held.
+            other = joinpath(root, "other")
+            run(pipeline(command(other, "enter"); stdout=log, stderr=log))
+            @test isfile(joinpath(other, "entered"))
+            kill(holder)
+            wait(holder)
+            @test timedwait(() -> !process_running(waiter), 30.) == :ok
+            wait(waiter)
+            @test success(waiter) && isfile(joinpath(root, "entered"))
+            # Same-run recovery is rejected promptly.
+            cfg = WinConfiguration(; root)
+            handle = PW.acquire_pidlock(joinpath(root, "run", "locks", "run.pid"))
+            try
+                @test_throws ArgumentError evaluate(cfg, [package_from_path(joinpath(FIXTURES, "NoTestsPkg"))]; resume_dir=joinpath(root, "run"))
+            finally
+                close(handle)
+            end
+        finally
+            for proc in holders
+                process_running(proc) && kill(proc)
+            end
+            close(log)
+        end
+    end
+end
+
 @testset "host termination and package-level recovery" begin
     mktempdir() do root
         run_dir = joinpath(root, "recovery")
@@ -126,5 +184,14 @@ end
             process_running(proc) && kill(proc)
             close(log)
         end
+    end
+end
+
+@testset "baseline evidence and publication failures" begin
+    mktempdir() do root
+        project = dirname(@__DIR__)
+        worker = joinpath(@__DIR__, "cache_worker.jl")
+        run(`$(Base.julia_cmd()) --startup-file=no --project=$project $worker $root`)
+        @test true # worker assertions also fail the process on any mismatch
     end
 end

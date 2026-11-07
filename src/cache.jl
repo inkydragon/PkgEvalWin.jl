@@ -50,7 +50,7 @@ Lightweight cache validation: registry readability, slot writability, and a
 few stale pid/tmp files.  Full content hashing is intentionally not attempted
 here; `--clean-cache` is the recovery path.
 """
-function validate_cache(config::WinConfiguration)
+function _locked_validate_cache(config::WinConfiguration)
     problems = String[]
     root = abspath(config.root)
     mkpath(joinpath(root, "slots"))
@@ -83,7 +83,7 @@ function validate_cache(config::WinConfiguration)
     return problems
 end
 
-function clean_slots!(config::WinConfiguration)
+function _locked_clean_slots!(config::WinConfiguration)
     slots = joinpath(abspath(config.root), "slots")
     isdir(slots) || return nothing
     # Move first so a half-deleted tree never looks like a valid slot.
@@ -98,7 +98,7 @@ function clean_slots!(config::WinConfiguration)
     return nothing
 end
 
-function clean_cache!(config::WinConfiguration; all::Bool=false)
+function _locked_clean_cache!(config::WinConfiguration; all::Bool=false)
     clean_slots!(config)
     if all
         depot = joinpath(abspath(config.root), "cache", "depot")
@@ -117,7 +117,7 @@ Build a little headroom before a run.  If free disk falls below
 `min_free_gb`, clear slot depots (safe to recreate) and re-check.  A hard
 floor of 512 MiB aborts the run rather than letting Pkg fill the disk.
 """
-function ensure_cache_space(config::WinConfiguration)
+function _locked_ensure_cache_space(config::WinConfiguration)
     root = abspath(config.root)
     mkpath(root)
     free = Int64(Base.diskstat(root).available)
@@ -131,4 +131,20 @@ function ensure_cache_space(config::WinConfiguration)
         throw(ArgumentError("not enough free disk space under $(root): $(Base.format_bytes(free))"))
     end
     return true
+end
+
+validate_cache(config::WinConfiguration, args...; kwargs...) = with_root_lock(config; wait=true) do
+    _locked_validate_cache(config, args...; kwargs...)
+end
+
+clean_slots!(config::WinConfiguration, args...; kwargs...) = with_root_lock(config; wait=false) do
+    _locked_clean_slots!(config, args...; kwargs...)
+end
+
+clean_cache!(config::WinConfiguration, args...; kwargs...) = with_root_lock(config; wait=false) do
+    _locked_clean_cache!(config, args...; kwargs...)
+end
+
+ensure_cache_space(config::WinConfiguration, args...; kwargs...) = with_root_lock(config; wait=true) do
+    _locked_ensure_cache_space(config, args...; kwargs...)
 end
