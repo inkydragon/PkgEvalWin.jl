@@ -11,6 +11,29 @@ function as_u32(code)
 end
 
 """
+    kill_process_tree(proc)
+
+Best-effort termination of the direct child and, on Windows, its process tree.
+The real tree-wide enforcement comes with the Job Object backend (M2); this
+keeps a timed-out M1 job from leaving a child test process behind on Windows.
+"""
+function kill_process_tree(proc)
+    if Sys.iswindows()
+        try
+            run(pipeline(`taskkill /PID $(getpid(proc)) /T /F`, stdout=devnull, stderr=devnull))
+            return
+        catch
+            # fall through to the direct kill
+        end
+    end
+    try
+        kill(proc)
+    catch
+    end
+    return nothing
+end
+
+"""
     run_captured(cmd; env, dir, log_path, timeout, log_limit) -> ProcessResult
 
 Run a child process with stdout/stderr redirected to `log_path`, enforcing a
@@ -42,24 +65,21 @@ function run_captured(cmd::Cmd; env::Dict{String,String}=copy(ENV),
             running || break
             if time() - started > timeout
                 timed_out = true
-                kill(proc)
+                kill_process_tree(proc)
                 break
             end
             if filesize(log_path) > log_limit
                 log_limited = true
-                kill(proc)
+                kill_process_tree(proc)
                 break
             end
             sleep(0.2)
         end
     finally
         if proc !== nothing
-            status = timedwait(() -> !process_running(proc), 5.0)
+            status = timedwait(() -> !(try process_running(proc) catch; false end), 5.0)
             if status == :timed_out
-                try
-                    kill(proc)
-                catch
-                end
+                kill_process_tree(proc)
             end
             try
                 wait(proc)
