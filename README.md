@@ -64,3 +64,57 @@ julia --project bin/pkgeval-win.jl diff \
 - Windows 10 包 × 4 并发 soak（`--cache`）：8 passed、2 个真实 Windows 失败、0 基础设施错误、无残留进程；清单见 [`validation/soak-packages.txt`](validation/soak-packages.txt)。
 
 Windows 测试方法见 [`docs/windows-testing.md`](docs/windows-testing.md)；已在 Windows 11 + Julia 1.10.13/1.11.2/1.13.3 上跑通 72 个测试。
+
+### Stability and recovery (protocol 2)
+
+`evaluate`, `evaluate_job`, and `diff` accept `classifier=default_classifier`
+and `inactivity_check=default_inactivity_check`. These Julia callables execute
+in the host. `ClassificationContext` contains the process outcome, runner phase,
+requested/actual goal, bounded log, absolute log/evidence paths, and available
+resource statistics. Return `Classification(status, reason, tags, retryable)`.
+A nonzero exit or supervisor termination cannot be marked successful. Policy
+exceptions and invalid returns become non-retryable infrastructure results.
+Custom policies disable automatic baseline result caching, with a diagnostic.
+
+`InactivityContext` contains the current `ActivitySample`, up to 64 recent
+samples, the last activity baseline, phase, log path, and threshold. Return
+`true` to terminate. The default checks log growth and cumulative CPU progress;
+unavailable CPU/I/O is `missing`. Hard time limits remain independent.
+Windows accounting reports peak **Job memory**, not RSS. The local backend
+provides wall/log/inactivity limits and best-effort process group cleanup;
+it does not enforce Windows memory or process-count limits.
+
+`--retry N` permits at most N extra attempts in this invocation (default 0),
+with delays of 1, 2, 4, … seconds capped at 30. Only transient failures are
+retried automatically: network errors, testing/loading timeouts, and explicit
+transient launch/I/O errors. Assertions, dependency conflicts, crashes, OOM,
+log limits, unknown failures, and policy errors are not automatically retried.
+Retries use fresh writable depots. `--resume DIR --retry-failed` manually reruns
+all unsuccessful packages while preserving every earlier attempt.
+
+Each attempt has a durable start record, independent log, archived protocol,
+phase/exception records, Project/Manifest, and atomic `result.json` under
+`attempts/<package>/<number>/`. Results are committed before workdir cleanup.
+`run.json` and Markdown are summaries; recovery reads attempts even if those
+summaries are absent. Invocation records retain concurrency, retry budget, and
+manual retry selection. Unfinished attempts become `interrupted` and restart at
+installation. Resume checks package identity/content, Julia identity, and
+execution settings; only concurrency, retry budget, and manual retry selection
+may change. Protocol 1 data is rejected explicitly and is left on disk.
+
+Runs, planning, diff, registry preparation, and cache mutation serialize across
+processes using `root/locks/`. Other runs wait; manual cleanup fails immediately
+when the root is busy. Resume also exclusively locks its run directory. Live
+PID locks are never reclaimed based only on age. Different roots can run
+concurrently. Baseline/candidate execution holds the root lock throughout.
+Baseline caches include unambiguous ordered arguments, concurrency, effective
+resources, log limit,
+retry budget, and protocol/policy versions. Runs with transient or infrastructure
+attempts remain available as evidence and are excluded from result caching.
+
+Resource flags include `--log-limit 1MiB`, `--process-limit 256`,
+`--inactivity-limit 300s`, and `--min-free-gb 2`. Invalid, duplicate single-value,
+conflicting, and inapplicable options are rejected before jobs start.
+The unused `precompile` configuration field has been removed: `Pkg.test`
+manages its own precompilation. Only the default `registry="master"` semantics
+are currently supported.

@@ -28,13 +28,30 @@ The suite covers:
   - timeout (`TerminateJobObject`);
   - log limit;
   - inactivity detection;
-- diff regression/unchanged classification (`ConditionalPkg` fixture).
+  - memory/process limits, policy exceptions, and descendant cleanup;
+- diff regression/unchanged classification (`ConditionalPkg` fixture);
+- durable attempts, forced host termination, resume, retries, cross-process locks,
+  cache publication failures, protocol rejection, and CLI/resource validation.
 
-`Pkg.test` on Windows uses the `:jobobject` backend by default; on Linux it
-uses `:local`. Locally verified on Windows 11 with Julia 1.10.13, 1.11.2 and
-1.13.3 (72 tests each). The same code is exercised by the GitHub Actions matrix
-in `.github/workflows/test.yml` (`windows-latest` and `ubuntu-latest`, Julia
-1.10 and 1.12).
+`Pkg.test` on Windows uses `:jobobject`; Linux uses `:local`. The stability
+refactor passed package tests on Linux and native Windows with Julia 1.13.3,
+plus targeted policy, cache, UTF-8, and protocol checks on both platforms.
+PowerShell 7.6.9 drove the native validation.
+
+The four-package nightly run used Julia 1.15.0-DEV.448 (`6b6a1fee`):
+IntervalArithmetic, SetRounding, and IRTools passed; JuliaInterpreter reported
+2 code-coverage test failures, retaining the child precompile diagnostic as a
+tag. No real-package baseline ran. Attempt records, phases, logs, manifests,
+and source hashes are retained locally under
+`.pkgevalwin/validation/stability-20261107/`. No validation processes remained.
+
+Nightly execution used a frozen source snapshot. Final resolver/cache protocol
+guards were checked separately on both platforms, and the final resolver chose
+the identical four package identities. See the local `verification.json` for
+these validation boundaries.
+
+The CI workflow defines Windows/Ubuntu jobs for Julia 1.10 and 1.12; those CI
+jobs were not run as part of this local validation.
 
 If `julia.exe` is not on the Windows PATH, invoke it through PowerShell:
 
