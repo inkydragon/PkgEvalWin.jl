@@ -39,7 +39,7 @@ Tests involving Pkg may access the network even for local fixtures.
 ## CI and manual runs
 
 The [CI workflow](../.github/workflows/test.yml) defines Ubuntu and Windows
-jobs for Julia 1.10 and 1.12. A configured matrix is not evidence that a
+jobs for Julia 1.10 (LTS). A configured matrix is not evidence that a
 particular commit has passed those jobs.
 
 For a manually selected larger run, the historical ten-package list is

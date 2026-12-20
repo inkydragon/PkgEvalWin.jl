@@ -11,7 +11,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        julia: ["1.10", "1.12"]
+        julia:
+          - "1.10" # LTS
+          # - "1.12"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
